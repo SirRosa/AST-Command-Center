@@ -30,7 +30,7 @@ async function tick(){
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:["transport.js"]});
     const check=await chrome.tabs.get(tab.id);
     const fresh=await api("/state");
-    if(fresh.paused||check.active||check.url!==job.url||check.discarded){
+    if(fresh.paused||(fresh.paused_projects||[]).includes(job.project)||check.active||check.url!==job.url||check.discarded){
       await api("/finish",{event_id:job.event_id,lease:job.lease,outcome:"NOT_SENT"});job=null;return;
     }
     invoked=true;

@@ -38,11 +38,19 @@ class Queue:
             CREATE TABLE IF NOT EXISTS agents(project TEXT,id TEXT,url TEXT UNIQUE, state TEXT NOT NULL, correlation TEXT, PRIMARY KEY(project,id));
             CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,project TEXT,recipient TEXT,body TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,lease TEXT,detail TEXT,seq INTEGER);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
+            CREATE TABLE IF NOT EXISTS project_pauses(project TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS resource_requirements(project TEXT,agent TEXT,resource TEXT,PRIMARY KEY(project,agent,resource));
+            CREATE TABLE IF NOT EXISTS resource_locks(resource TEXT PRIMARY KEY,project TEXT,agent TEXT,correlation TEXT);
             INSERT OR IGNORE INTO settings VALUES('paused','1');
             CREATE TABLE IF NOT EXISTS log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT DEFAULT CURRENT_TIMESTAMP, event TEXT, action TEXT);
             """)
-            if "retry_after" not in {x[1] for x in c.execute("PRAGMA table_info(events)")}:
+            columns={x[1] for x in c.execute("PRAGMA table_info(events)")}
+            if "retry_after" not in columns:
                 c.execute("ALTER TABLE events ADD COLUMN retry_after REAL NOT NULL DEFAULT 0")
+            if "claim_seq" not in columns:
+                c.execute("ALTER TABLE events ADD COLUMN claim_seq INTEGER")
+                c.execute("UPDATE events SET claim_seq=CAST(detail AS INTEGER) WHERE state='DISPATCHING' AND detail GLOB '[0-9]*'")
+            c.execute("CREATE TABLE IF NOT EXISTS notices(event TEXT,kind TEXT,PRIMARY KEY(event,kind))")
     @contextlib.contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -71,6 +79,20 @@ class Queue:
             c.execute("INSERT INTO agents VALUES(?,?,?,'IDLE',NULL)",(project,agent,url))
     def pause(self,paused):
         with self.db() as c: c.execute("UPDATE settings SET value=? WHERE key='paused'",("1" if paused else "0",))
+    def pause_project(self,project,paused):
+        require(isinstance(project,str) and ID.fullmatch(project),"invalid project")
+        with self.db() as c:
+            if paused:c.execute("INSERT OR IGNORE INTO project_pauses VALUES(?)",(project,))
+            else:c.execute("DELETE FROM project_pauses WHERE project=?",(project,))
+    def require_resource(self,project,agent,resource):
+        require(all(isinstance(x,str) and ID.fullmatch(x) for x in (project,agent,resource)),"invalid resource assignment")
+        with self.db() as c:
+            require(c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1","pause before resource configuration")
+            a=c.execute("SELECT state FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
+            require(a is not None and a["state"]=="IDLE","agent must be idle")
+            c.execute("INSERT OR IGNORE INTO resource_requirements VALUES(?,?,?)",(project,agent,resource))
+    def release_resources(self,c,project,agent,correlation):
+        c.execute("DELETE FROM resource_locks WHERE project=? AND agent=? AND correlation=?",(project,agent,correlation))
     def ingest(self,e,repo):
         validate(e,repo); body=json.dumps(e,sort_keys=True,separators=(",",":")); digest=hashlib.sha256(body.encode()).hexdigest()
         with self.db() as c:
@@ -82,6 +104,7 @@ class Queue:
             require(sender is not None and target is not None,"unregistered agent")
             if e["release_turn"] and sender["state"]=="WORKING" and sender["correlation"]==e["correlation_id"]:
                 c.execute("UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?",(e["project_id"],e["sender"]))
+                self.release_resources(c,e["project_id"],e["sender"],e["correlation_id"])
             state="BLOCKED" if e["requires_user"] or e["type"]=="BLOCKED" else "QUEUED"
             seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
             c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
@@ -92,14 +115,26 @@ class Queue:
             # Single in-flight transport; one active turn per agent.
             if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone(): return None
             rows=c.execute("""SELECT e.*,a.url FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id
-                WHERE e.state='QUEUED' AND a.state='IDLE' AND (a.url LIKE 'http://127.0.0.1:%')=? AND e.retry_after<=? ORDER BY e.seq""",(int(fixture),time.time()))
+                WHERE e.state='QUEUED' AND a.state='IDLE' AND (a.url LIKE 'http://127.0.0.1:%')=? AND e.retry_after<=?
+                AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=e.project)
+                AND NOT EXISTS (SELECT 1 FROM resource_requirements r JOIN resource_locks l ON l.resource=r.resource WHERE r.project=e.project AND r.agent=e.recipient)
+                ORDER BY e.seq""",(int(fixture),time.time()))
             row=next((x for x in rows if available is None or x["url"] in available),None)
             if row is None:return None
             e=json.loads(row["body"]); lease=secrets.token_hex(24)
             watermark=c.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
-            c.execute("UPDATE events SET state='DISPATCHING',lease=?,detail=? WHERE id=?",(lease,str(watermark),row["id"]))
+            c.execute("UPDATE events SET state='DISPATCHING',lease=?,claim_seq=?,detail=NULL WHERE id=?",(lease,watermark,row["id"]))
             c.execute("UPDATE agents SET state='DISPATCHING',correlation=? WHERE project=? AND id=?",(e["correlation_id"],row["project"],row["recipient"]))
-            return {"event_id":row["id"],"lease":lease,"url":row["url"],"prompt":prompt(e)}
+            c.execute("INSERT INTO resource_locks SELECT resource,project,agent,? FROM resource_requirements WHERE project=? AND agent=?",(e["correlation_id"],row["project"],row["recipient"]))
+            return {"event_id":row["id"],"project":row["project"],"lease":lease,"url":row["url"],"prompt":prompt(e)}
+    def released_after_claim(self,c,row):
+        if row["claim_seq"] is None:return False
+        sent=json.loads(row["body"])
+        for later in c.execute("SELECT body FROM events WHERE project=? AND seq>?",(row["project"],row["claim_seq"])):
+            release=json.loads(later["body"])
+            if release["sender"]==row["recipient"] and release["correlation_id"]==sent["correlation_id"] and release["release_turn"]:
+                return True
+        return False
     def finish(self,event,lease,outcome):
         require(outcome in {"SENT","NOT_SENT","UNCERTAIN"},"invalid outcome")
         with self.db() as c:
@@ -107,15 +142,13 @@ class Queue:
             require(row is not None and row["state"]=="DISPATCHING" and secrets.compare_digest(row["lease"],lease),"invalid lease")
             state={"SENT":"DELIVERED","NOT_SENT":"QUEUED","UNCERTAIN":"UNCERTAIN"}[outcome]
             astate={"SENT":"WORKING","NOT_SENT":"IDLE","UNCERTAIN":"UNCERTAIN"}[outcome]
-            if outcome=="SENT":
-                # A very fast agent can publish its release before transport acknowledgement.
-                sent=json.loads(row["body"])
-                for later in c.execute("SELECT body FROM events WHERE project=? AND seq>?",(row["project"],int(row["detail"] or 0))):
-                    release=json.loads(later["body"])
-                    if release["sender"]==row["recipient"] and release["correlation_id"]==sent["correlation_id"] and release["release_turn"]:
-                        astate="IDLE";break
-            c.execute("UPDATE events SET state=?,lease=NULL,detail=NULL,retry_after=? WHERE id=?",(state,time.time()+30 if outcome=="NOT_SENT" else 0,event))
+            released=self.released_after_claim(c,row)
+            if outcome=="SENT" and released:astate="IDLE"
+            if outcome=="NOT_SENT" and released:state=astate="UNCERTAIN"
+            c.execute("UPDATE events SET state=?,lease=NULL,detail=?,retry_after=? WHERE id=?",(state,"conflicting release" if outcome=="NOT_SENT" and released else None,time.time()+30 if outcome=="NOT_SENT" and not released else 0,event))
             c.execute("UPDATE agents SET state=?,correlation=CASE WHEN ?='IDLE' THEN NULL ELSE correlation END WHERE project=? AND id=?",(astate,astate,row["project"],row["recipient"]))
+            if astate=="IDLE":
+                self.release_resources(c,row["project"],row["recipient"],json.loads(row["body"])["correlation_id"])
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,outcome))
     def reconcile(self,event,outcome):
         require(outcome in {"SENT","NOT_SENT"},"invalid reconciliation")
@@ -125,15 +158,32 @@ class Queue:
             require(r is not None and r["state"]=="UNCERTAIN","event is not uncertain")
             a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(r["project"],r["recipient"])).fetchone()
             require(a is not None and a["state"]=="UNCERTAIN","agent is not uncertain")
-            state,astate=("DELIVERED","WORKING") if outcome=="SENT" else ("QUEUED","IDLE")
+            released=self.released_after_claim(c,r)
+            require(not (outcome=="NOT_SENT" and released),"matching release already received; resolve as SENT after verification")
+            state,astate=("DELIVERED","IDLE" if released else "WORKING") if outcome=="SENT" else ("QUEUED","IDLE")
             c.execute("UPDATE events SET state=?,lease=NULL,detail=NULL,retry_after=0 WHERE id=?",(state,event))
             c.execute("UPDATE agents SET state=?,correlation=CASE WHEN ?='IDLE' THEN NULL ELSE correlation END WHERE project=? AND id=?",(astate,astate,r["project"],r["recipient"]))
+            if astate=="IDLE":
+                self.release_resources(c,r["project"],r["recipient"],json.loads(r["body"])["correlation_id"])
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,"manual-reconcile:"+outcome))
+    def pending_notices(self,include_reports=False):
+        with self.db() as c:
+            result=[]
+            for row in c.execute("SELECT id,state,body FROM events WHERE state IN ('BLOCKED','UNCERTAIN','QUEUED') ORDER BY seq"):
+                body=json.loads(row["body"])
+                kind=row["state"] if row["state"]!="QUEUED" else "REPORT_READY" if include_reports and body["type"]=="REPORT_READY" else None
+                if kind and not c.execute("SELECT 1 FROM notices WHERE event=? AND kind=?",(row["id"],kind)).fetchone():
+                    result.append((row["id"],kind))
+            return result
+    def acknowledge_notice(self,event,kind):
+        with self.db() as c:c.execute("INSERT OR IGNORE INTO notices VALUES(?,?)",(event,kind))
     def state(self):
         with self.db() as c:
             return {"paused":c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1",
               "agents":[dict(x) for x in c.execute("SELECT project,id,state,correlation FROM agents ORDER BY project,id")],
               "targets":[x["url"] for x in c.execute("SELECT url FROM agents WHERE state='IDLE'")],
+              "paused_projects":[x[0] for x in c.execute("SELECT project FROM project_pauses ORDER BY project")],
+              "resource_locks":[dict(x) for x in c.execute("SELECT * FROM resource_locks ORDER BY resource")],
               "events":[dict(x) for x in c.execute("SELECT id,project,recipient,state,detail FROM events ORDER BY seq DESC LIMIT 100")]}
 
 def prompt(e):
@@ -177,12 +227,34 @@ def poll(q,source):
         except ValueError:rejected+=1
     return {"head":head,"accepted":accepted,"duplicates":duplicate,"rejected":rejected}
 
+def play_notices(q,voice_files,include_reports=False,player=None):
+    if not voice_files:return
+    if player is None:
+        import winsound
+        player=lambda path:winsound.PlaySound(str(path),winsound.SND_FILENAME|winsound.SND_NODEFAULT)
+    import wave
+    for event,kind in q.pending_notices(include_reports):
+        raw=voice_files.get(kind)
+        if not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z]:[\\/].+\.wav",raw,re.I):continue
+        path=Path(raw)
+        try:
+            require(path.is_file() and path.stat().st_size<=4*1024*1024,"invalid voice file")
+            with wave.open(str(path),"rb") as wav:
+                require(wav.getframerate()>0 and wav.getnframes()/wav.getframerate()<=20,"voice file too long")
+            player(path)
+            q.acknowledge_notice(event,kind)
+        except (OSError,ValueError,RuntimeError,wave.Error,EOFError):
+            continue
+
 def main():
     p=argparse.ArgumentParser();p.add_argument("--home",type=Path,default=HOME)
     s=p.add_subparsers(dest="cmd",required=True)
     s.add_parser("init");s.add_parser("status");s.add_parser("pause");s.add_parser("resume")
     s.add_parser("manual-next")
     s.add_parser("poll-once")
+    for cmd in ("pause-project","resume-project"):
+        pp=s.add_parser(cmd);pp.add_argument("project")
+    pp=s.add_parser("require-resource");pp.add_argument("project");pp.add_argument("agent");pp.add_argument("resource")
     f=s.add_parser("manual-finish");f.add_argument("event");f.add_argument("lease");f.add_argument("outcome",choices=["SENT","NOT_SENT","UNCERTAIN"])
     f=s.add_parser("reconcile");f.add_argument("event");f.add_argument("outcome",choices=["SENT","NOT_SENT"])
     r=s.add_parser("register");r.add_argument("project");r.add_argument("agent");r.add_argument("url")
@@ -195,6 +267,8 @@ def main():
     if args.cmd=="register":q.register(args.project,args.agent,args.url);return
     if args.cmd=="status":print(json.dumps(q.state(),indent=2));return
     if args.cmd in ("pause","resume"):q.pause(args.cmd=="pause");return
+    if args.cmd in ("pause-project","resume-project"):q.pause_project(args.project,args.cmd=="pause-project");return
+    if args.cmd=="require-resource":q.require_resource(args.project,args.agent,args.resource);return
     if args.cmd=="manual-next":print(json.dumps(q.claim(False),ensure_ascii=True,indent=2));return
     if args.cmd=="manual-finish":q.finish(args.event,args.lease,args.outcome);return
     if args.cmd=="reconcile":q.reconcile(args.event,args.outcome);return
@@ -210,6 +284,8 @@ def main():
                 try:poll(q,src)
                 except (ValueError,subprocess.SubprocessError,OSError,KeyError,TypeError) as exc:
                     print("Git source unavailable: "+type(exc).__name__,flush=True)
+            if not args.fixture:
+                play_notices(q,config.get("voice_files",{}),include_reports=not args.live)
             time.sleep(30)
     threading.Thread(target=monitor,daemon=True).start()
     class Handler(BaseHTTPRequestHandler):
