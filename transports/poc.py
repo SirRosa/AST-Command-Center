@@ -54,7 +54,7 @@ def publish(root, path, body):
     git(root,"push","origin","HEAD:refs/heads/"+BRANCH)
     if git(root,"ls-remote","--heads","origin","refs/heads/"+BRANCH).split()[0]!=head:
         raise Uncertain("GitHub head not confirmed")
-    print("PUBLISHED",path.name,head,flush=True)
+    print("PUBLISHED",path.as_posix(),head,flush=True)
     return head
 
 def read_commit(root, path, sha):
@@ -121,7 +121,10 @@ def cycle(root, workspace, exe, runner=run_turn):
     final_sha=publish(root,Path("final.json"),final)
     publish(root,Path("events/release.json"),event(run,"release","C","W","TURN_RELEASED",
             run+"-closed",conductor_corr,Path("final.json"),final_sha))
-    print("PASS_SCOPED: two ephemeral Codex threads, GitHub task/report/release",flush=True)
+    if runner is run_turn:
+        print("PASS_SCOPED: two ephemeral Codex threads, GitHub task/report/release",flush=True)
+    else:
+        print("FIXTURE PASS: mocked Codex roles; isolated Git task/report/release",flush=True)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
