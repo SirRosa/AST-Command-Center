@@ -15,12 +15,17 @@ def require(ok, msg):
     if not ok: raise ValueError(msg)
 
 def validate(e, repo):
-    require(isinstance(e,dict) and set(e)==FIELDS, "invalid event fields")
-    require(type(e["schema_version"]) is int and e["schema_version"]==1, "schema version")
+    require(isinstance(e,dict) and type(e.get("schema_version")) is int and e["schema_version"] in (1,2), "schema version")
+    require(set(e)==(FIELDS if e["schema_version"]==1 else FIELDS|{"release_correlation_id"}), "invalid event fields")
     for k in ("event_id","project_id","sender","recipient","task_id","correlation_id"):
         require(isinstance(e[k],str) and ID.fullmatch(e[k]), "invalid "+k)
     require(e["sender"]!=e["recipient"] and e["type"] in TYPES, "invalid routing/type")
     require(type(e["release_turn"]) is bool and type(e["requires_user"]) is bool, "invalid flags")
+    if e["schema_version"]==2:
+        rc=e["release_correlation_id"]
+        require((e["release_turn"] and isinstance(rc,str) and ID.fullmatch(rc)) or (not e["release_turn"] and rc is None),"invalid release correlation")
+        if e["type"]=="TURN_RELEASED":
+            require(e["release_turn"] and not e["requires_user"],"invalid standalone release")
     require(isinstance(e["created_at"],str) and len(e["created_at"])<=40, "invalid timestamp")
     d=e["document"]
     require(isinstance(d,dict) and set(d)=={"repository","commit","path"}, "invalid document")
@@ -29,6 +34,10 @@ def validate(e, repo):
     p=d["path"]
     require(isinstance(p,str) and 0<len(p)<=240 and re.fullmatch(r"[A-Za-z0-9_./& -]+",p) and not p.startswith("/") and not any(x in (".","..","") for x in p.split("/")), "unsafe path")
     return e
+
+def release_correlation(e):
+    if not e["release_turn"]:return None
+    return e["correlation_id"] if e["schema_version"]==1 else e["release_correlation_id"]
 
 class Queue:
     def __init__(self,path):
@@ -102,16 +111,20 @@ class Queue:
             sender=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["sender"])).fetchone()
             target=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["recipient"])).fetchone()
             require(sender is not None and target is not None,"unregistered agent")
-            if e["release_turn"] and sender["state"]=="WORKING" and sender["correlation"]==e["correlation_id"]:
+            released=release_correlation(e)
+            if released is not None and sender["state"]=="WORKING" and sender["correlation"]==released:
                 c.execute("UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?",(e["project_id"],e["sender"]))
-                self.release_resources(c,e["project_id"],e["sender"],e["correlation_id"])
-            state="BLOCKED" if e["requires_user"] or e["type"]=="BLOCKED" else "QUEUED"
+                self.release_resources(c,e["project_id"],e["sender"],released)
+            state="BLOCKED" if e["requires_user"] or e["type"]=="BLOCKED" else "RECORDED" if e["schema_version"]==2 and e["type"]=="TURN_RELEASED" else "QUEUED"
             seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
             c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(e["event_id"],"ingest:"+state)); return True
-    def claim(self,fixture=False,available=None):
+    def claim(self,fixture=False,available=None,max_deliveries=None):
         with self.db() as c:
             if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1": return None
+            if max_deliveries is not None:
+                require(type(max_deliveries) is int and max_deliveries>0,"invalid delivery cap")
+                if c.execute("SELECT COUNT(*) FROM events WHERE state IN ('DELIVERED','DISPATCHING','UNCERTAIN')").fetchone()[0]>=max_deliveries:return None
             # Single in-flight transport; one active turn per agent.
             if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone(): return None
             rows=c.execute("""SELECT e.*,a.url FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id
@@ -132,7 +145,7 @@ class Queue:
         sent=json.loads(row["body"])
         for later in c.execute("SELECT body FROM events WHERE project=? AND seq>?",(row["project"],row["claim_seq"])):
             release=json.loads(later["body"])
-            if release["sender"]==row["recipient"] and release["correlation_id"]==sent["correlation_id"] and release["release_turn"]:
+            if release["sender"]==row["recipient"] and release_correlation(release)==sent["correlation_id"]:
                 return True
         return False
     def finish(self,event,lease,outcome):
@@ -189,7 +202,7 @@ class Queue:
 def prompt(e):
     from urllib.parse import quote
     d=e["document"]; url="https://github.com/"+d["repository"]+"/blob/"+d["commit"]+"/"+quote(d["path"],safe="/")
-    return f"AST Command Center | {e['type']} | {e['event_id']}\nProjekt: {e['project_id']}; nadawca: {e['sender']}; adresat: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nOdczytaj wskazany dokument przez GitHub: {url}\nWykonaj tylko autoryzowany zakres. Zapisz raport i zdarzenie zgodnie z kontraktem projektu, a następnie zakończ turę. Nie nasłuchuj."
+    return f"AST Command Center | {e['type']} | {e['event_id']}\nProjekt: {e['project_id']}; nadawca: {e['sender']}; adresat: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nOdczytaj wskazany dokument przez GitHub: {url}\nWykonaj tylko autoryzowany zakres. Zapisz raport i zdarzenie zgodnie z kontraktem projektu (release_correlation_id = identyfikator kończonej tury, nie kolejnego zadania), a następnie zakończ turę. Nie nasłuchuj."
 
 def git(path,*args):
     env=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="Never")
@@ -206,6 +219,8 @@ def poll(q,source):
     head=git(path,"rev-parse","FETCH_HEAD")
     # Only immutable JSON event files in this explicitly trusted checkout.
     files=git(path,"ls-tree","-r","--name-only",head,prefix+"/").splitlines()
+    allowed=source.get("allowed_event_ids")
+    require(allowed is None or (isinstance(allowed,list) and all(isinstance(x,str) and ID.fullmatch(x) for x in allowed)),"invalid event allowlist")
     events=[]; rejected=0; accepted=0; duplicate=0
     for f in files:
         if not re.fullmatch(re.escape(prefix)+r"/[A-Za-z0-9._-]+\.json",f):continue
@@ -215,6 +230,7 @@ def poll(q,source):
             e=validate(json.loads(git(path,"show",head+":"+f)),repo)
             require(f==prefix+"/"+e["event_id"]+".json","event filename mismatch")
             require(e["project_id"]==project,"project mismatch")
+            require(allowed is None or e["event_id"] in allowed,"event not allowlisted")
             git(path,"merge-base","--is-ancestor",e["document"]["commit"],head)
             git(path,"cat-file","-e",e["document"]["commit"]+":"+e["document"]["path"])
             events.append(e)
@@ -277,6 +293,8 @@ def main():
         for src in config.get("sources",[]):print(json.dumps(poll(q,src)))
         return
     require(not(args.fixture and args.live),"exclusive modes")
+    cap=config.get("max_deliveries")
+    require(cap is None or (type(cap) is int and 0<cap<=1000),"invalid delivery cap")
     q.recover()
     def monitor():
         while True:
@@ -305,7 +323,7 @@ def main():
                 if self.path=="/claim":
                     available=body.get("available",[])
                     require(isinstance(available,list) and len(available)<=500 and all(isinstance(x,str) and len(x)<=300 for x in available),"invalid available tabs")
-                    return self.respond(200,{"job":q.claim(args.fixture,set(available)) if args.fixture or args.live else None})
+                    return self.respond(200,{"job":q.claim(args.fixture,set(available),cap) if args.fixture or args.live else None})
                 if self.path=="/finish":q.finish(body["event_id"],body["lease"],body["outcome"]);return self.respond(200,{"ok":True})
                 if self.path=="/pause":require(type(body["paused"]) is bool,"invalid flag");q.pause(body["paused"]);return self.respond(200,{"ok":True})
                 return self.respond(404,{"error":"not found"})
