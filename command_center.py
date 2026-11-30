@@ -147,34 +147,42 @@ def git(path,*args):
 
 def poll(q,source):
     path=Path(source["checkout"]); repo=source["repository"]; branch=source.get("branch","main")
-    require(REPO.fullmatch(repo) and ID.fullmatch(branch),"invalid source")
+    project=source["project"]; prefix=source.get("event_directory","events")
+    require(REPO.fullmatch(repo) and ID.fullmatch(branch) and ID.fullmatch(project),"invalid source")
+    require(re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*",prefix),"invalid event directory")
     remote=git(path,"remote","get-url","origin").rstrip("/")
     require(remote in ("https://github.com/"+repo,"https://github.com/"+repo+".git"),"unexpected origin")
     git(path,"fetch","--no-tags","origin",branch)
     head=git(path,"rev-parse","FETCH_HEAD")
     # Only immutable JSON event files in this explicitly trusted checkout.
-    files=git(path,"ls-tree","-r","--name-only",head,"events/").splitlines()
-    events=[]
+    files=git(path,"ls-tree","-r","--name-only",head,prefix+"/").splitlines()
+    events=[]; rejected=0; accepted=0; duplicate=0
     for f in files:
-        if not re.fullmatch(r"events/[A-Za-z0-9._-]+\.json",f):continue
+        if not re.fullmatch(re.escape(prefix)+r"/[A-Za-z0-9._-]+\.json",f):continue
         try:
             size=int(git(path,"cat-file","-s",head+":"+f))
             require(size<=16384,"event too large")
             e=validate(json.loads(git(path,"show",head+":"+f)),repo)
-            require(f=="events/"+e["event_id"]+".json","event filename mismatch")
+            require(f==prefix+"/"+e["event_id"]+".json","event filename mismatch")
+            require(e["project_id"]==project,"project mismatch")
             git(path,"merge-base","--is-ancestor",e["document"]["commit"],head)
             git(path,"cat-file","-e",e["document"]["commit"]+":"+e["document"]["path"])
             events.append(e)
-        except (ValueError,subprocess.SubprocessError,KeyError):continue
+        except (ValueError,subprocess.SubprocessError,KeyError,TypeError):
+            rejected+=1
     for e in sorted(events,key=lambda e:(e["created_at"],e["event_id"])):
-        try:q.ingest(e,repo)
-        except ValueError:continue
+        try:
+            if q.ingest(e,repo):accepted+=1
+            else:duplicate+=1
+        except ValueError:rejected+=1
+    return {"head":head,"accepted":accepted,"duplicates":duplicate,"rejected":rejected}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--home",type=Path,default=HOME)
     s=p.add_subparsers(dest="cmd",required=True)
     s.add_parser("init");s.add_parser("status");s.add_parser("pause");s.add_parser("resume")
     s.add_parser("manual-next")
+    s.add_parser("poll-once")
     f=s.add_parser("manual-finish");f.add_argument("event");f.add_argument("lease");f.add_argument("outcome",choices=["SENT","NOT_SENT","UNCERTAIN"])
     f=s.add_parser("reconcile");f.add_argument("event");f.add_argument("outcome",choices=["SENT","NOT_SENT"])
     r=s.add_parser("register");r.add_argument("project");r.add_argument("agent");r.add_argument("url")
@@ -191,13 +199,17 @@ def main():
     if args.cmd=="manual-finish":q.finish(args.event,args.lease,args.outcome);return
     if args.cmd=="reconcile":q.reconcile(args.event,args.outcome);return
     config=json.loads(cfg.read_text(encoding="utf-8"));token=config["token"];require(len(token)>=32,"invalid pairing token")
+    if args.cmd=="poll-once":
+        for src in config.get("sources",[]):print(json.dumps(poll(q,src)))
+        return
     require(not(args.fixture and args.live),"exclusive modes")
     q.recover()
     def monitor():
         while True:
             for src in config.get("sources",[]):
                 try:poll(q,src)
-                except (ValueError,subprocess.SubprocessError,OSError,KeyError):pass
+                except (ValueError,subprocess.SubprocessError,OSError,KeyError,TypeError) as exc:
+                    print("Git source unavailable: "+type(exc).__name__,flush=True)
             time.sleep(30)
     threading.Thread(target=monitor,daemon=True).start()
     class Handler(BaseHTTPRequestHandler):

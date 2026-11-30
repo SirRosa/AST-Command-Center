@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "github-fixture-task-001",
+  "project_id": "POC-GITHUB-ONLY",
+  "sender": "C",
+  "recipient": "W",
+  "type": "TASK_ASSIGNED",
+  "task_id": "FIXTURE",
+  "correlation_id": "fixture-turn-001",
+  "created_at": "2026-11-30T00:00:00Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "893813d900b9fab04f21a6d145ca1a9b0e6f1e3a",
+    "path": "tests/poc-20261130-01/task.md"
+  },
+  "release_turn": true,
+  "requires_user": false
+}
