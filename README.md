@@ -46,6 +46,8 @@ Dotyczy wszystkich agentów Command Center i koordynowanych projektów. Użytkow
 - Powiadomienia odtwarzaj przez dostępny lokalny system Clementine ([repozytorium i dokumentacja](https://github.com/SirRosa/Clementine---Voice-and-Body)), a dynamiczny tekst przez dostępny polski syntezator mowy, jeśli brak odpowiedniego nagrania. Nie zmieniaj głośności ani ustawień audio. Przy niedostępnym głosie zgłoś błąd tekstowo; nie przejmuj wejścia bez bezpiecznego uzgodnienia z użytkownikiem. Nie deklaruj słyszalności bez potwierdzenia.
 - Implementacja powinna powiązać zdarzenia przejęcia, postępu i zwolnienia z rzeczywistym stanem slotu pulpitu (odrębnym od blokady UE), identyfikatorem agenta i deduplikacją. Nie emituj zwolnienia na podstawie samego raportu GitHub. Nie deklaruj wdrożenia tego rozszerzonego protokołu, dopóki rzeczywisty mechanizm i odsłuch nie zostaną zweryfikowane.
 
+Lokalna implementacja rezerwacji i meldunków: [DESKTOP-PROTOCOL.md](DESKTOP-PROTOCOL.md). Wywołania są jawne i nie zastępują fizycznej weryfikacji fokusu. Testy odtwarzania na rzeczywistym urządzeniu pozostają do potwierdzenia.
+
 ## Realizacja — jedno zadanie
 
 Nie dzielimy projektu na CC-010…CC-060, osobnych wykonawców i wielostronicowe raporty. Jeden wykonawca buduje pierwszą działającą wersję w jednym zadaniu:
