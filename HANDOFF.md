@@ -1,5 +1,9 @@
 # AST Command Center — handoff 2026-11-30
 
+## Adresat: nowy Dyrygent Command Center
+
+Przejmujesz koordynację, nie wszystkie prace wykonawcze. Przeczytaj AGENTS.md, CONDUCTORS.md i PROGRESS.md; deleguj według rozłącznych zakresów. Dotychczasowy stan techniczny poniżej pozostaje ważny. Nie uruchamiaj samodzielnie całego kolejnego cyklu diagnostyki, jeżeli można go oddelegować.
+
 ## Stan i cel
 Kontynuuj jedno zadanie: działający Command Center dla PWG v3, bez zbędnych przerw na raporty. Nie zaczynaj od nowa. Przeczytaj README.md, MVP-CHECKPOINT.md (starszy checkpoint), EVENT-PROTOCOL.md, DESKTOP-PROTOCOL.md, tests/poc-live-02/Protocol.md i RUNBOOK.md. Aktualny bazowy commit kodu: ab8c07dec99de76ee7bd90ab6aaa4312607e8a3c. Repo lokalne: D:/0 Sirro/AST-Command-Center. ReMCP, GitHub, Python 3.11, Chrome. Pracuj bez przejmowania fokusu, kiedy to możliwe. Użytkownik może pracować równolegle; nie dotykaj Unreal ani agentów PWG v3 w testach Command Center.
 
