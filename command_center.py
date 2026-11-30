@@ -148,8 +148,9 @@ class Queue:
             if release["sender"]==row["recipient"] and release_correlation(release)==sent["correlation_id"]:
                 return True
         return False
-    def finish(self,event,lease,outcome):
+    def finish(self,event,lease,outcome,reason=None):
         require(outcome in {"SENT","NOT_SENT","UNCERTAIN"},"invalid outcome")
+        require(reason is None or reason in {"URL_MISMATCH","BUSY","EDITOR_NOT_UNIQUE_OR_VISIBLE","EDITOR_NOT_EDITABLE","DRAFT_PRESENT","INSERT_UNAVAILABLE","INSERT_FAILED","STATE_CHANGED","DRAFT_MISMATCH","SEND_NOT_READY","BUSY_TRANSITION","BUSY_TRANSITION_MISSING","TRANSPORT_ERROR","TRANSPORT_RESULT","TAB_NOT_READY","PRE_INJECTION_ERROR","POST_INJECTION_ERROR"},"invalid diagnostic reason")
         with self.db() as c:
             row=c.execute("SELECT * FROM events WHERE id=?",(event,)).fetchone()
             require(row is not None and row["state"]=="DISPATCHING" and secrets.compare_digest(row["lease"],lease),"invalid lease")
@@ -158,11 +159,11 @@ class Queue:
             released=self.released_after_claim(c,row)
             if outcome=="SENT" and released:astate="IDLE"
             if outcome=="NOT_SENT" and released:state=astate="UNCERTAIN"
-            c.execute("UPDATE events SET state=?,lease=NULL,detail=?,retry_after=? WHERE id=?",(state,"conflicting release" if outcome=="NOT_SENT" and released else None,time.time()+30 if outcome=="NOT_SENT" and not released else 0,event))
+            c.execute("UPDATE events SET state=?,lease=NULL,detail=?,retry_after=? WHERE id=?",(state,"conflicting release" if outcome=="NOT_SENT" and released else reason,time.time()+30 if outcome=="NOT_SENT" and not released else 0,event))
             c.execute("UPDATE agents SET state=?,correlation=CASE WHEN ?='IDLE' THEN NULL ELSE correlation END WHERE project=? AND id=?",(astate,astate,row["project"],row["recipient"]))
             if astate=="IDLE":
                 self.release_resources(c,row["project"],row["recipient"],json.loads(row["body"])["correlation_id"])
-            c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,outcome))
+            c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,outcome+(":"+reason if reason else "")))
     def reconcile(self,event,outcome):
         require(outcome in {"SENT","NOT_SENT"},"invalid reconciliation")
         with self.db() as c:
@@ -324,7 +325,7 @@ def main():
                     available=body.get("available",[])
                     require(isinstance(available,list) and len(available)<=500 and all(isinstance(x,str) and len(x)<=300 for x in available),"invalid available tabs")
                     return self.respond(200,{"job":q.claim(args.fixture,set(available),cap) if args.fixture or args.live else None})
-                if self.path=="/finish":q.finish(body["event_id"],body["lease"],body["outcome"]);return self.respond(200,{"ok":True})
+                if self.path=="/finish":q.finish(body["event_id"],body["lease"],body["outcome"],body.get("reason"));return self.respond(200,{"ok":True})
                 if self.path=="/pause":require(type(body["paused"]) is bool,"invalid flag");q.pause(body["paused"]);return self.respond(200,{"ok":True})
                 return self.respond(404,{"error":"not found"})
             except (ValueError,KeyError,TypeError):return self.respond(400,{"error":"invalid request"})

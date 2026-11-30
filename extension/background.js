@@ -24,21 +24,23 @@ async function tick(){
     const tabs=(await chrome.tabs.query({})).filter(t=>t.url===job.url);
     // Existing registered tabs only; do not activate, focus, or create a live agent implicitly.
     if(tabs.length!==1||tabs[0].active||tabs[0].discarded||tabs[0].status!=="complete"){
-      await api("/finish",{event_id:job.event_id,lease:job.lease,outcome:"NOT_SENT"});job=null;return;
+      await api("/finish",{event_id:job.event_id,lease:job.lease,outcome:"NOT_SENT",reason:"TAB_NOT_READY"});job=null;return;
     }
     const tab=tabs[0];
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:["transport.js"]});
     const check=await chrome.tabs.get(tab.id);
     const fresh=await api("/state");
     if(fresh.paused||(fresh.paused_projects||[]).includes(job.project)||check.active||check.url!==job.url||check.discarded){
-      await api("/finish",{event_id:job.event_id,lease:job.lease,outcome:"NOT_SENT"});job=null;return;
+      await api("/finish",{event_id:job.event_id,lease:job.lease,outcome:"NOT_SENT",reason:"TAB_NOT_READY"});job=null;return;
     }
     invoked=true;
-    const result=await chrome.scripting.executeScript({target:{tabId:tab.id},func:(url,prompt)=>globalThis.astDeliver(url,prompt),args:[job.url,job.prompt]});
-    const outcome=result.length===1&&["SENT","NOT_SENT","UNCERTAIN"].includes(result[0].result)?result[0].result:"UNCERTAIN";
-    await api("/finish",{event_id:job.event_id,lease:job.lease,outcome});job=null;
+    const result=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async(url,prompt)=>({outcome:await globalThis.astDeliver(url,prompt),reason:globalThis.astTransportReason}),args:[job.url,job.prompt]});
+    const report=result.length===1?result[0].result:null;
+    const outcome=["SENT","NOT_SENT","UNCERTAIN"].includes(report?.outcome??report)?(report?.outcome??report):"UNCERTAIN";
+    const reason=typeof report?.reason==="string"?report.reason:"TRANSPORT_RESULT";
+    await api("/finish",{event_id:job.event_id,lease:job.lease,outcome,reason});job=null;
   }catch{
-    if(job)try{await api("/finish",{event_id:job.event_id,lease:job.lease,outcome:invoked?"UNCERTAIN":"NOT_SENT"});}catch{}
+    if(job)try{await api("/finish",{event_id:job.event_id,lease:job.lease,outcome:invoked?"UNCERTAIN":"NOT_SENT",reason:invoked?"POST_INJECTION_ERROR":"PRE_INJECTION_ERROR"});}catch{}
   }finally{running=false;}
 }
 chrome.runtime.onInstalled.addListener(()=>chrome.alarms.create("dispatch",{periodInMinutes:0.5}));
