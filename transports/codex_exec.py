@@ -37,10 +37,10 @@ def overrides():
             "-c", 'model_reasoning_effort="low"']
     for table in ("mcp_servers", "plugins"):
         for name in data.get(table, {}):
-            # Config keys are quoted TOML; reject unusual identifiers instead of injecting syntax.
-            if not re.fullmatch(r"[a-zA-Z0-9_@.\-]+", name):
+            # CLI overrides split dotted paths literally; reject ambiguous keys.
+            if not re.fullmatch(r"[a-zA-Z0-9_@\-]+", name):
                 raise Blocked("unsupported integration config key")
-            args += ["-c", f'{table}."{name}".enabled=false']
+            args += ["-c", f'{table}.{name}.enabled=false']
     return args
 
 def binary(path):
@@ -57,7 +57,7 @@ def auth(exe, cwd):
 
 def quota(exe, cwd, args):
     """Official app-server metadata only; never output account identity or raw responses."""
-    p = subprocess.Popen([exe, *args, "app-server"], cwd=cwd, env=env(),
+    p = subprocess.Popen([exe, *args, "app-server", "--listen", "stdio://"], cwd=cwd, env=env(),
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
     lines = queue.Queue()
