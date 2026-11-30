@@ -1,0 +1,228 @@
+"""AST Command Center: local, fail-closed dispatch queue (stdlib only)."""
+import argparse, contextlib, hashlib, json, os, re, secrets, sqlite3, subprocess, threading, time
+from pathlib import Path, PurePosixPath
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOME = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "AST-Command-Center"
+ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+SHA = re.compile(r"^[a-f0-9]{40}$")
+CHAT = re.compile(r"^https://chatgpt\.com/c/[a-f0-9-]{36}$")
+TYPES = {"TASK_ASSIGNED", "REPORT_READY", "CHECKPOINT_READY", "TURN_RELEASED", "BLOCKED"}
+FIELDS = {"schema_version","event_id","project_id","sender","recipient","type","task_id","correlation_id","created_at","document","release_turn","requires_user"}
+
+def require(ok, msg):
+    if not ok: raise ValueError(msg)
+
+def validate(e, repo):
+    require(isinstance(e,dict) and set(e)==FIELDS, "invalid event fields")
+    require(type(e["schema_version"]) is int and e["schema_version"]==1, "schema version")
+    for k in ("event_id","project_id","sender","recipient","task_id","correlation_id"):
+        require(isinstance(e[k],str) and ID.fullmatch(e[k]), "invalid "+k)
+    require(e["sender"]!=e["recipient"] and e["type"] in TYPES, "invalid routing/type")
+    require(type(e["release_turn"]) is bool and type(e["requires_user"]) is bool, "invalid flags")
+    require(isinstance(e["created_at"],str) and len(e["created_at"])<=40, "invalid timestamp")
+    d=e["document"]
+    require(isinstance(d,dict) and set(d)=={"repository","commit","path"}, "invalid document")
+    require(d["repository"]==repo and REPO.fullmatch(repo), "repository mismatch")
+    require(isinstance(d["commit"],str) and SHA.fullmatch(d["commit"]), "invalid commit")
+    p=d["path"]
+    require(isinstance(p,str) and 0<len(p)<=240 and re.fullmatch(r"[A-Za-z0-9_./& -]+",p) and not p.startswith("/") and not any(x in (".","..","") for x in p.split("/")), "unsafe path")
+    return e
+
+class Queue:
+    def __init__(self,path):
+        self.path=path
+        with self.db() as c:
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS agents(project TEXT,id TEXT,url TEXT UNIQUE, state TEXT NOT NULL, correlation TEXT, PRIMARY KEY(project,id));
+            CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,project TEXT,recipient TEXT,body TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,lease TEXT,detail TEXT,seq INTEGER);
+            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
+            INSERT OR IGNORE INTO settings VALUES('paused','1');
+            CREATE TABLE IF NOT EXISTS log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT DEFAULT CURRENT_TIMESTAMP, event TEXT, action TEXT);
+            """)
+            if "retry_after" not in {x[1] for x in c.execute("PRAGMA table_info(events)")}:
+                c.execute("ALTER TABLE events ADD COLUMN retry_after REAL NOT NULL DEFAULT 0")
+    @contextlib.contextmanager
+    def db(self):
+        c=sqlite3.connect(self.path,timeout=10)
+        c.row_factory=sqlite3.Row
+        try:
+            c.execute("PRAGMA busy_timeout=10000")
+            c.execute("BEGIN IMMEDIATE")
+            yield c
+            c.commit()
+        except BaseException:
+            c.rollback(); raise
+        finally: c.close()
+    def recover(self):
+        with self.db() as c:
+            c.execute("UPDATE agents SET state='UNCERTAIN' WHERE state='DISPATCHING'")
+            c.execute("UPDATE events SET state='UNCERTAIN',detail='dispatcher restarted during delivery' WHERE state='DISPATCHING'")
+            c.execute("UPDATE settings SET value='1' WHERE key='paused'")
+    def register(self,project,agent,url,fixture=False):
+        require(ID.fullmatch(project) and ID.fullmatch(agent), "invalid agent")
+        require(CHAT.fullmatch(url) or (fixture and re.fullmatch(r"http://127\.0\.0\.1:\d+/fixture/[a-z0-9-]+",url)), "invalid URL")
+        with self.db() as c:
+            old=c.execute("SELECT url,state FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
+            if old:
+                require(old["url"]==url,"agent already registered with different URL")
+                return
+            c.execute("INSERT INTO agents VALUES(?,?,?,'IDLE',NULL)",(project,agent,url))
+    def pause(self,paused):
+        with self.db() as c: c.execute("UPDATE settings SET value=? WHERE key='paused'",("1" if paused else "0",))
+    def ingest(self,e,repo):
+        validate(e,repo); body=json.dumps(e,sort_keys=True,separators=(",",":")); digest=hashlib.sha256(body.encode()).hexdigest()
+        with self.db() as c:
+            prev=c.execute("SELECT digest FROM events WHERE id=?",(e["event_id"],)).fetchone()
+            if prev:
+                require(prev["digest"]==digest,"event ID collision"); return False
+            sender=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["sender"])).fetchone()
+            target=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["recipient"])).fetchone()
+            require(sender is not None and target is not None,"unregistered agent")
+            if e["release_turn"] and sender["state"]=="WORKING" and sender["correlation"]==e["correlation_id"]:
+                c.execute("UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?",(e["project_id"],e["sender"]))
+            state="BLOCKED" if e["requires_user"] or e["type"]=="BLOCKED" else "QUEUED"
+            seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
+            c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
+            c.execute("INSERT INTO log(event,action) VALUES(?,?)",(e["event_id"],"ingest:"+state)); return True
+    def claim(self,fixture=False,available=None):
+        with self.db() as c:
+            if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1": return None
+            # Single in-flight transport; one active turn per agent.
+            if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone(): return None
+            rows=c.execute("""SELECT e.*,a.url FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id
+                WHERE e.state='QUEUED' AND a.state='IDLE' AND (a.url LIKE 'http://127.0.0.1:%')=? AND e.retry_after<=? ORDER BY e.seq""",(int(fixture),time.time()))
+            row=next((x for x in rows if available is None or x["url"] in available),None)
+            if row is None:return None
+            e=json.loads(row["body"]); lease=secrets.token_hex(24)
+            watermark=c.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
+            c.execute("UPDATE events SET state='DISPATCHING',lease=?,detail=? WHERE id=?",(lease,str(watermark),row["id"]))
+            c.execute("UPDATE agents SET state='DISPATCHING',correlation=? WHERE project=? AND id=?",(e["correlation_id"],row["project"],row["recipient"]))
+            return {"event_id":row["id"],"lease":lease,"url":row["url"],"prompt":prompt(e)}
+    def finish(self,event,lease,outcome):
+        require(outcome in {"SENT","NOT_SENT","UNCERTAIN"},"invalid outcome")
+        with self.db() as c:
+            row=c.execute("SELECT * FROM events WHERE id=?",(event,)).fetchone()
+            require(row is not None and row["state"]=="DISPATCHING" and secrets.compare_digest(row["lease"],lease),"invalid lease")
+            state={"SENT":"DELIVERED","NOT_SENT":"QUEUED","UNCERTAIN":"UNCERTAIN"}[outcome]
+            astate={"SENT":"WORKING","NOT_SENT":"IDLE","UNCERTAIN":"UNCERTAIN"}[outcome]
+            if outcome=="SENT":
+                # A very fast agent can publish its release before transport acknowledgement.
+                sent=json.loads(row["body"])
+                for later in c.execute("SELECT body FROM events WHERE project=? AND seq>?",(row["project"],int(row["detail"] or 0))):
+                    release=json.loads(later["body"])
+                    if release["sender"]==row["recipient"] and release["correlation_id"]==sent["correlation_id"] and release["release_turn"]:
+                        astate="IDLE";break
+            c.execute("UPDATE events SET state=?,lease=NULL,detail=NULL,retry_after=? WHERE id=?",(state,time.time()+30 if outcome=="NOT_SENT" else 0,event))
+            c.execute("UPDATE agents SET state=?,correlation=CASE WHEN ?='IDLE' THEN NULL ELSE correlation END WHERE project=? AND id=?",(astate,astate,row["project"],row["recipient"]))
+            c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,outcome))
+    def reconcile(self,event,outcome):
+        require(outcome in {"SENT","NOT_SENT"},"invalid reconciliation")
+        with self.db() as c:
+            require(c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1","pause before reconciliation")
+            r=c.execute("SELECT * FROM events WHERE id=?",(event,)).fetchone()
+            require(r is not None and r["state"]=="UNCERTAIN","event is not uncertain")
+            a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(r["project"],r["recipient"])).fetchone()
+            require(a is not None and a["state"]=="UNCERTAIN","agent is not uncertain")
+            state,astate=("DELIVERED","WORKING") if outcome=="SENT" else ("QUEUED","IDLE")
+            c.execute("UPDATE events SET state=?,lease=NULL,detail=NULL,retry_after=0 WHERE id=?",(state,event))
+            c.execute("UPDATE agents SET state=?,correlation=CASE WHEN ?='IDLE' THEN NULL ELSE correlation END WHERE project=? AND id=?",(astate,astate,r["project"],r["recipient"]))
+            c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,"manual-reconcile:"+outcome))
+    def state(self):
+        with self.db() as c:
+            return {"paused":c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1",
+              "agents":[dict(x) for x in c.execute("SELECT project,id,state,correlation FROM agents ORDER BY project,id")],
+              "targets":[x["url"] for x in c.execute("SELECT url FROM agents WHERE state='IDLE'")],
+              "events":[dict(x) for x in c.execute("SELECT id,project,recipient,state,detail FROM events ORDER BY seq DESC LIMIT 100")]}
+
+def prompt(e):
+    from urllib.parse import quote
+    d=e["document"]; url="https://github.com/"+d["repository"]+"/blob/"+d["commit"]+"/"+quote(d["path"],safe="/")
+    return f"AST Command Center | {e['type']} | {e['event_id']}\nProjekt: {e['project_id']}; nadawca: {e['sender']}; adresat: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nOdczytaj wskazany dokument przez GitHub: {url}\nWykonaj tylko autoryzowany zakres. Zapisz raport i zdarzenie zgodnie z kontraktem projektu, a następnie zakończ turę. Nie nasłuchuj."
+
+def git(path,*args):
+    env=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="Never")
+    return subprocess.check_output(["git","-C",str(path),*args],stderr=subprocess.DEVNULL,timeout=30,env=env).decode("utf-8").strip()
+
+def poll(q,source):
+    path=Path(source["checkout"]); repo=source["repository"]; branch=source.get("branch","main")
+    require(REPO.fullmatch(repo) and ID.fullmatch(branch),"invalid source")
+    remote=git(path,"remote","get-url","origin").rstrip("/")
+    require(remote in ("https://github.com/"+repo,"https://github.com/"+repo+".git"),"unexpected origin")
+    git(path,"fetch","--no-tags","origin",branch)
+    head=git(path,"rev-parse","FETCH_HEAD")
+    # Only immutable JSON event files in this explicitly trusted checkout.
+    files=git(path,"ls-tree","-r","--name-only",head,"events/").splitlines()
+    events=[]
+    for f in files:
+        if not re.fullmatch(r"events/[A-Za-z0-9._-]+\.json",f):continue
+        try:
+            size=int(git(path,"cat-file","-s",head+":"+f))
+            require(size<=16384,"event too large")
+            e=validate(json.loads(git(path,"show",head+":"+f)),repo)
+            require(f=="events/"+e["event_id"]+".json","event filename mismatch")
+            git(path,"merge-base","--is-ancestor",e["document"]["commit"],head)
+            git(path,"cat-file","-e",e["document"]["commit"]+":"+e["document"]["path"])
+            events.append(e)
+        except (ValueError,subprocess.SubprocessError,KeyError):continue
+    for e in sorted(events,key=lambda e:(e["created_at"],e["event_id"])):
+        try:q.ingest(e,repo)
+        except ValueError:continue
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--home",type=Path,default=HOME)
+    s=p.add_subparsers(dest="cmd",required=True)
+    s.add_parser("init");s.add_parser("status");s.add_parser("pause");s.add_parser("resume")
+    s.add_parser("manual-next")
+    f=s.add_parser("manual-finish");f.add_argument("event");f.add_argument("lease");f.add_argument("outcome",choices=["SENT","NOT_SENT","UNCERTAIN"])
+    f=s.add_parser("reconcile");f.add_argument("event");f.add_argument("outcome",choices=["SENT","NOT_SENT"])
+    r=s.add_parser("register");r.add_argument("project");r.add_argument("agent");r.add_argument("url")
+    a=s.add_parser("serve");a.add_argument("--port",type=int,default=8765);a.add_argument("--fixture",action="store_true");a.add_argument("--live",action="store_true")
+    args=p.parse_args(); home=args.home;home.mkdir(parents=True,exist_ok=True)
+    cfg=home/"config.json"; q=Queue(home/"queue.sqlite3")
+    if args.cmd=="init":
+        if not cfg.exists():cfg.write_text(json.dumps({"token":secrets.token_urlsafe(32),"sources":[]},indent=2),encoding="utf-8")
+        print("Initialized:",home);return
+    if args.cmd=="register":q.register(args.project,args.agent,args.url);return
+    if args.cmd=="status":print(json.dumps(q.state(),indent=2));return
+    if args.cmd in ("pause","resume"):q.pause(args.cmd=="pause");return
+    if args.cmd=="manual-next":print(json.dumps(q.claim(False),ensure_ascii=True,indent=2));return
+    if args.cmd=="manual-finish":q.finish(args.event,args.lease,args.outcome);return
+    if args.cmd=="reconcile":q.reconcile(args.event,args.outcome);return
+    config=json.loads(cfg.read_text(encoding="utf-8"));token=config["token"];require(len(token)>=32,"invalid pairing token")
+    require(not(args.fixture and args.live),"exclusive modes")
+    q.recover()
+    def monitor():
+        while True:
+            for src in config.get("sources",[]):
+                try:poll(q,src)
+                except (ValueError,subprocess.SubprocessError,OSError,KeyError):pass
+            time.sleep(30)
+    threading.Thread(target=monitor,daemon=True).start()
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*a):pass
+        def respond(self,status,payload):
+            b=json.dumps(payload).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
+        def auth(self):
+            return self.headers.get("Host")==f"127.0.0.1:{args.port}" and secrets.compare_digest(self.headers.get("Authorization",""),"Bearer "+token)
+        def do_GET(self):
+            if not self.auth():return self.respond(403,{"error":"forbidden"})
+            if self.path=="/state":return self.respond(200,{**q.state(),"mode":"fixture" if args.fixture else "live" if args.live else "manual"})
+            return self.respond(404,{"error":"not found"})
+        def do_POST(self):
+            if not self.auth():return self.respond(403,{"error":"forbidden"})
+            try:
+                n=int(self.headers.get("Content-Length","0"));require(0<=n<=16384,"invalid length");body=json.loads(self.rfile.read(n) or b"{}")
+                if self.path=="/claim":
+                    available=body.get("available",[])
+                    require(isinstance(available,list) and len(available)<=500 and all(isinstance(x,str) and len(x)<=300 for x in available),"invalid available tabs")
+                    return self.respond(200,{"job":q.claim(args.fixture,set(available)) if args.fixture or args.live else None})
+                if self.path=="/finish":q.finish(body["event_id"],body["lease"],body["outcome"]);return self.respond(200,{"ok":True})
+                if self.path=="/pause":require(type(body["paused"]) is bool,"invalid flag");q.pause(body["paused"]);return self.respond(200,{"ok":True})
+                return self.respond(404,{"error":"not found"})
+            except (ValueError,KeyError,TypeError):return self.respond(400,{"error":"invalid request"})
+    server=ThreadingHTTPServer(("127.0.0.1",args.port),Handler)
+    print(f"AST Command Center on 127.0.0.1:{args.port}; starts PAUSED",flush=True);server.serve_forever()
+
+if __name__=="__main__":main()
