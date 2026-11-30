@@ -9,6 +9,7 @@
   const stopped = () => [...document.querySelectorAll('button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Zatrzymaj"]')].some(visible);
   const result = (outcome, reason) => { globalThis.astTransportReason=reason; return outcome; };
   globalThis.astDeliver = async (url,prompt) => {
+    if (!/^http:\/\/127\.0\.0\.1:\d+\/fixture\/[a-z0-9-]+$/.test(url)) return result("NOT_SENT","URL_MISMATCH");
     if (location.href !== url) return result("NOT_SENT","URL_MISMATCH");
     if (stopped()) return result("NOT_SENT","BUSY");
     const field = one('#prompt-textarea');
