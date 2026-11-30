@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "event_id": "cc-poc2-task1",
+  "project_id": "POC-LIVE-02",
+  "sender": "C",
+  "recipient": "W",
+  "type": "TASK_ASSIGNED",
+  "task_id": "POC02",
+  "correlation_id": "turn1",
+  "release_turn": false,
+  "release_correlation_id": null,
+  "created_at": "2026-11-30T01:07:00Z",
+  "requires_user": false,
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "e1f36c0817cc0ce19163168ef14471f12ac07459",
+    "path": "tests/poc-live-02/Protocol.md"
+  }
+}

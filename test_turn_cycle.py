@@ -58,6 +58,14 @@ class CycleTests(unittest.TestCase):
         self.ingest(v2("done","W","C","no-job","turn1","TURN_RELEASED"))
         self.assertEqual(self.agent("W")["state"],"IDLE")
         self.assertIsNone(self.q.claim(True))
+    def test_delivery_cap(self):
+        self.ingest(v2("task1","C","W","turn1"))
+        a=self.q.claim(True,max_deliveries=1)
+        self.assertIsNotNone(a)
+        self.q.finish(a["event_id"],a["lease"],"SENT")
+        self.ingest(v2("report1","W","C","report-turn1","turn1"))
+        self.assertIsNone(self.q.claim(True,max_deliveries=1))
+        self.assertIsNotNone(self.q.claim(True,max_deliveries=2))
     def test_invalid_release(self):
         e=v2("task","C","W","next","prev")
         e["release_turn"]=False

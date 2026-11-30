@@ -1,0 +1,10 @@
+# POC-LIVE-02 — runbook operatora
+
+Kontrolowany test czterech powiadomień i dwóch obiegów C/W, wyłącznie w dwóch wcześniej utworzonych rozmowach AST-TEST. Nie rejestruje ani nie zmienia agentów PWG v3. Nie jest testem produkcyjnego działania bez nadzoru. Nie odczytuje odpowiedzi ChatGPT, nie używa prywatnych API; wszystkie dowody i raporty pochodzą z GitHuba. Zgodność automatycznego transportu UI z zasadami usługi nie jest formalnie potwierdzona.
+
+1. `python -B live_poc.py prepare` — tworzy osobny lokalny katalog `%LOCALAPPDATA%/AST-Command-Center/live-poc-02`, losowy klucz połączenia, oddzielną bazę SQLite, rejestruje wyłącznie dwie znane rozmowy testowe z lokalnego mapowania. Pobiera zdarzenia tylko z `tests/poc-live-02/events` na zaufanym main. Wypisuje stan bez adresów rozmów i kluczy.
+2. `python -B live_poc.py run` — uruchamia serwer na loopback 8765 w stanie PAUSED. Nie zastępuje zajętego portu. W Chrome otwórz zainstalowany panel Command Center. Wprowadź **lokalny** token z config.json w katalogu testu (nie publikuj go w czacie/GitHubie), Połącz, zaznacz transport w tle, Wznów; dwie karty testowe mają pozostać otwarte i nieaktywne. Nie używaj starego publicznego klucza fixture.
+3. Uruchomienie ma limit czterech dostaw i allowlist pięciu zdarzeń. Ostatnie TURN_RELEASED nie generuje wiadomości. W razie UNCERTAIN/BLOCKED, upływu 20 minut lub końca cyklu serwer pauzuje kolejkę i kończy pracę. Nie próbuj omijać ochrony konta, limitów ani błędów; nie ponawiaj niepewnej dostawy.
+4. Dowód techniczny PASS wymaga czterech dostaw DELIVERED, obu agentów IDLE i ostatniego zdarzenia RECORDED. Niezależnie sprawdź rzeczywiste dokumenty i wyniki 54/56 na GitHubie. Sam stan UI ani sam napis PASS nie jest dowodem poprawnej treści.
+
+Zatrzymaj test, jeżeli konto, przeglądarka albo użytkownik sygnalizuje ograniczenie. Nigdy nie zapisuj lokalnych tokenów, mapowania URL ani bazy do repozytorium. Po teście wyłącz transport w tle w panelu. Brak automatycznej komunikacji produkcyjnej do czasu weryfikacji.
