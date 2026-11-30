@@ -5,7 +5,7 @@ PAGE=b"""<!doctype html><meta charset=utf-8><title>AST isolated fixture</title><
 window.sent=0;window.lastPrompt="";
 const f=document.querySelector('#prompt-textarea'),b=document.querySelector('button');
 f.addEventListener('input',()=>{b.disabled=!f.textContent.trim();});
-b.addEventListener('click',()=>{window.sent++;window.lastPrompt=f.textContent;f.textContent='';b.dataset.testid='stop-button';b.textContent='Stop';});
+b.addEventListener('click',()=>{window.sent++;window.lastPrompt=f.innerText;f.textContent='';b.dataset.testid='stop-button';b.textContent='Stop';});
 window.resetFixture=()=>{b.dataset.testid='send-button';b.textContent='Send';b.disabled=true;f.textContent='';};
 </script>"""
 class H(http.server.BaseHTTPRequestHandler):

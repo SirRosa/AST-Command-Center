@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** PLAN — 2026-11-30. Implementacja jeszcze nierozpoczęta.
+**Status:** MVP 0.3 — PASS_SCOPED / PARTIAL — 2026-11-30. Zainstalowane rozszerzenie przeszło rzeczywisty test dostarczenia do ukrytej karty lokalnej; automatyczna komunikacja z zalogowanym ChatGPT nie została jeszcze zweryfikowana. Szczegóły: [MVP-CHECKPOINT.md](MVP-CHECKPOINT.md).
 
 ## Cel
 
@@ -52,4 +52,4 @@ Nie dzielimy projektu na CC-010…CC-060, osobnych wykonawców i wielostronicowe
 - [ ] Panel, pauza i podstawowe blokady działają. Brak prywatnych danych w repozytorium.
 - [ ] Rzeczywisty commit oraz krótki raport PASS/FAIL/BLOCKED. Nie deklarować pełnej autonomii bez udanego testu rzeczywistej komunikacji.
 
-**Aktualny stan:** plan zapisany; poprzedni szczegółowy plan pozostaje w historii Git. Python 3.11 i Git potwierdzone przez ReMCP. W sesji Opery CDP nie było dostępne; Chrome nie został jeszcze zweryfikowany. Brak kodu wykonawczego, instalacji, uruchomionego serwera i testów E2E.
+**Aktualny stan:** lokalny dispatcher, SQLite, GitHub i rozszerzenie Chrome działają w zweryfikowanym zakresie testowym. Zainstalowane rozszerzenie dostarczyło pojedynczą wiadomość wielowierszową do ukrytej karty localhost bez aktywowania jej. Tryb produkcyjny nie został uruchomiony; szczegóły i ograniczenia w MVP-CHECKPOINT.md.

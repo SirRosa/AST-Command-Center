@@ -26,10 +26,11 @@ async function evaluate(s,expression){const r=await send("Runtime.evaluate",{exp
  assert.equal(before,"visible");
  assert.equal(backgroundBefore,"hidden");
  await evaluate(b,source);
- let res=await evaluate(b,"astDeliver("+JSON.stringify(base+"/fixture/back")+",'POC test notification')");
+ const message="POC test notification\nDruga linia\nThird line";
+ let res=await evaluate(b,"astDeliver("+JSON.stringify(base+"/fixture/back")+","+JSON.stringify(message)+")");
  assert.equal(res,"SENT");
  assert.equal(await evaluate(b,"window.sent"),1);
- assert.equal(await evaluate(b,"window.lastPrompt"),"POC test notification");
+ assert.equal(await evaluate(b,"window.lastPrompt"),message);
  assert.equal(await evaluate(f,"document.visibilityState"),"visible");
  assert.equal(await evaluate(b,"document.visibilityState"),"hidden");
  assert.equal(await evaluate(f,"window.sent"),0);

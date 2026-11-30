@@ -22,7 +22,7 @@
       if(!document.execCommand("insertText",false,prompt)) return "NOT_SENT";
       await new Promise(r=>setTimeout(r,150));
       const send=one('button[data-testid="send-button"],button[aria-label="Wyślij"],button[aria-label="Send"]');
-      if(location.href!==url || stopped() || field.textContent.trim()!==prompt.trim() || !enabled(send)) return "UNCERTAIN";
+      if(location.href!==url || stopped() || field.innerText.replace(/\r\n/g,"\n").trim()!==prompt.replace(/\r\n/g,"\n").trim() || !enabled(send)) return "UNCERTAIN";
       clicked=true;send.click();
       // Require actual transition to a busy control; otherwise never retry blindly.
       for(let i=0;i<30;i++){
