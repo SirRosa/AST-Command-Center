@@ -73,10 +73,10 @@ def quota(exe, cwd, args):
         p.stdin.flush()
     def reply(i):
         import time
-        end = time.monotonic()+15
+        end = time.monotonic()+30
         while True:
             try: line = lines.get(timeout=max(0, end-time.monotonic()))
-            except queue.Empty: raise Blocked("quota check timed out") from None
+            except queue.Empty: raise Blocked("app-server " + ("initialize" if i==1 else "rateLimits/read") + " timed out") from None
             if line is None: raise Blocked("app-server closed")
             try: msg = json.loads(line)
             except ValueError: continue
@@ -85,10 +85,10 @@ def quota(exe, cwd, args):
                 raise Blocked("quota check unavailable")
             return msg["result"]
     try:
-        send({"id":1,"method":"initialize","params":{"clientInfo":{"name":"ast-cc-a","version":"0.1.0"}}})
+        send({"id":1,"method":"initialize","params":{"clientInfo":{"name":"ast_cc_a","title":"AST CC-A","version":"0.1.0"}}})
         reply(1)
-        send({"method":"initialized"})
-        send({"id":2,"method":"account/rateLimits/read"})
+        send({"method":"initialized","params":{}})
+        send({"id":2,"method":"account/rateLimits/read","params":{}})
         data=reply(2)
         bucket=data.get("rateLimits") or {}
         windows=[bucket.get(k) for k in ("primary","secondary")]
@@ -121,7 +121,7 @@ def parse_events(raw, returncode):
             thread = candidate
         if kind in ("turn.failed", "error"): failed = True
         if kind == "turn.completed": completed += 1
-        if kind.startswith("item.") if isinstance(kind,str) else False:
+        if isinstance(kind,str) and kind.startswith("item."):
             item = e.get("item", {})
             if item.get("type") not in ("agent_message", "reasoning", "plan"):
                 raise Uncertain("unexpected tool activity in bounded transport test")
