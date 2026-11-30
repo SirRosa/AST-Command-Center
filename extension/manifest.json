@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AST Command Center",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local GitHub notification dispatcher; no chat output collection.",
   "permissions": [
     "alarms",
@@ -10,7 +10,6 @@
     "scripting"
   ],
   "host_permissions": [
-    "https://chatgpt.com/*",
     "http://127.0.0.1/*"
   ],
   "background": {
