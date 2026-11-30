@@ -48,13 +48,14 @@ Dotyczy wszystkich agentów Command Center i koordynowanych projektów. Użytkow
 
 Lokalna implementacja rezerwacji i meldunków: [DESKTOP-PROTOCOL.md](DESKTOP-PROTOCOL.md). Wywołania są jawne i nie zastępują fizycznej weryfikacji fokusu. Testy odtwarzania na rzeczywistym urządzeniu pozostają do potwierdzenia.
 
-## Realizacja — jedno zadanie
+## Realizacja — jedno MVP, jeden Dyrygent
 
-Nie dzielimy projektu na CC-010…CC-060, osobnych wykonawców i wielostronicowe raporty. Jeden wykonawca buduje pierwszą działającą wersję w jednym zadaniu:
+Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center, delegując wykonawców w oddzielnych czatach. Zastępuje wcześniejszy model jednego wykonawcy. Nadal realizujemy jedno MVP, bez rozbudowanych faz i zbędnych bramek. Równoległość tylko przy faktycznie niezależnych zakresach.
 
-1. Sprawdza Chrome i najprostszy adapter na dwóch testowych rozmowach. Nie ingeruje w aktywne rozmowy projektu.
-2. Implementuje lokalny dispatcher, GitHub, rejestr, kolejkę i minimalny panel; integruje działający adapter. Nie dodaje rozbudowanego systemu etapów ani funkcji niezwiązanych z komunikacją.
-3. Weryfikuje całą pętlę od zadania do raportu i kolejnego zadania, zapisuje kod i krótki wynik testów na GitHubie. Jeżeli automatyczny adapter jest niedostępny, zachowuje działającą kolejkę i ręczne dostarczanie, jasno oznaczając ograniczenie.
+- [AGENTS.md](AGENTS.md) — wspólne zasady pracy.
+- [CONDUCTORS.md](CONDUCTORS.md) — delegowanie, własność zasobów, weryfikacja i handoff.
+- [PROGRESS.md](PROGRESS.md) — aktualny stan, przydziały i dowody.
+- [HANDOFF.md](HANDOFF.md) — stan techniczny przekazany nowemu Dyrygentowi.
 
 ### Kryteria odbioru
 
