@@ -119,7 +119,7 @@ class Queue:
             seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
             c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(e["event_id"],"ingest:"+state)); return True
-    def claim(self,fixture=False,available=None,max_deliveries=None):
+    def claim(self,fixture=False,available=None,max_deliveries=None,event_id=None):
         with self.db() as c:
             if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1": return None
             if max_deliveries is not None:
@@ -133,7 +133,8 @@ class Queue:
                 AND NOT EXISTS (SELECT 1 FROM resource_requirements r JOIN resource_locks l ON l.resource=r.resource WHERE r.project=e.project AND r.agent=e.recipient)
                 ORDER BY e.seq""",(int(fixture),time.time()))
             row=next((x for x in rows if available is None or x["url"] in available),None)
-            if row is None:return None
+            # Targeted manual claim must not silently reserve a different event or skip an earlier eligible event for this agent.
+            if row is None or (event_id is not None and row["id"]!=event_id):return None
             e=json.loads(row["body"]); lease=secrets.token_hex(24)
             watermark=c.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
             c.execute("UPDATE events SET state='DISPATCHING',lease=?,claim_seq=?,detail=NULL WHERE id=?",(lease,watermark,row["id"]))
@@ -293,7 +294,7 @@ def main():
     if args.cmd=="poll-once":
         for src in config.get("sources",[]):print(json.dumps(poll(q,src)))
         return
-    require(not(args.fixture and args.live),"exclusive modes")
+    require(not args.live,"Legacy live transport disabled; use the manual operator panel.")
     cap=config.get("max_deliveries")
     require(cap is None or (type(cap) is int and 0<cap<=1000),"invalid delivery cap")
     q.recover()

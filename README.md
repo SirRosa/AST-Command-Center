@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** MVP 0.3 — PASS_SCOPED / PARTIAL — 2026-11-30. Zainstalowane rozszerzenie przeszło rzeczywisty test dostarczenia do ukrytej karty lokalnej; automatyczna komunikacja z zalogowanym ChatGPT nie została jeszcze zweryfikowana. Szczegóły: [MVP-CHECKPOINT.md](MVP-CHECKPOINT.md).
+**Status:** MVP 0.3 — CHAT-ONLY / PARTIAL — 2026-11-30. Panel ręczny CC-B i zabezpieczenie starego transportu CC-A zintegrowane w repo; odbiór rzeczywistych rozmów NOT_RUN, automatyczny transport BLOCKED. [Instrukcja panelu](OPERATOR.md). Zainstalowane rozszerzenie przeszło rzeczywisty test dostarczenia do ukrytej karty lokalnej; automatyczna komunikacja z zalogowanym ChatGPT nie została jeszcze zweryfikowana. Szczegóły: [MVP-CHECKPOINT.md](MVP-CHECKPOINT.md).
 
 ## Cel
 

@@ -36,10 +36,15 @@ async function evaluate(s,expression){const r=await send("Runtime.evaluate",{exp
  assert.equal(await evaluate(f,"window.sent"),0);
  assert.equal(await evaluate(b,"astDeliver("+JSON.stringify(base+"/fixture/back")+",'do not send')"),"NOT_SENT");
  assert.equal(await evaluate(b,"window.sent"),1);
+ assert.equal(await evaluate(b,"globalThis.astTransportReason"),"BUSY");
  await evaluate(b,"resetFixture();document.querySelector('#prompt-textarea').textContent='human draft'");
  assert.equal(await evaluate(b,"astDeliver("+JSON.stringify(base+"/fixture/back")+",'do not overwrite')"),"NOT_SENT");
+ assert.equal(await evaluate(b,"globalThis.astTransportReason"),"DRAFT_PRESENT");
  assert.equal(await evaluate(b,"document.querySelector('#prompt-textarea').textContent"),"human draft");
  assert.equal(await evaluate(b,"astDeliver("+JSON.stringify(base+"/fixture/front")+",'wrong destination')"),"NOT_SENT");
+ assert.equal(await evaluate(b,"globalThis.astTransportReason"),"URL_MISMATCH");
+ assert.equal(await evaluate(b,"astDeliver(\"https://chatgpt.com/c/00000000-0000-4000-8000-000000000001\",\"blocked\")"),"NOT_SENT");
+ assert.equal(await evaluate(b,"globalThis.astTransportReason"),"URL_MISMATCH");
  console.log("PASS: real Chrome background-tab notification, foreground unchanged, busy/draft/wrong URL blocked.");
  await send("Browser.close").catch(()=>{});
  ws.close();
