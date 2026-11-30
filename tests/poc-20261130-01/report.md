@@ -1,0 +1,10 @@
+# POC-20261130-01
+
+run_id: POC-20261130-01
+from: AST-TEST-Wykonawca
+to: AST-TEST-Dyrygent
+status: REPORT_READY
+
+7*8=56
+
+RELEASE_TURN
