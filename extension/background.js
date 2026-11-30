@@ -14,12 +14,12 @@ async function tick(){
     const {enabled}=await chrome.storage.local.get("enabled");
     if(!enabled)return;
     const state=await api("/state");
-    if(state.paused||state.mode==="manual")return;
+    if(state.paused||state.mode!=="fixture")return;
     const targets=new Set(state.targets||[]);
     const available=(await chrome.tabs.query({})).filter(t=>targets.has(t.url)&&!t.active&&!t.discarded&&t.status==="complete").map(t=>t.url);
     if(!available.length)return;
     ({job}=await api("/claim",{available}));if(!job)return;
-    const allowed=state.mode==="fixture"?/^http:\/\/127\.0\.0\.1:\d+\/fixture\/[a-z0-9-]+$/:/^https:\/\/chatgpt\.com\/c\/[a-f0-9-]{36}$/;
+    const allowed=/^http:\/\/127\.0\.0\.1:\d+\/fixture\/[a-z0-9-]+$/;
     if(!allowed.test(job.url))throw Error("invalid target");
     const tabs=(await chrome.tabs.query({})).filter(t=>t.url===job.url);
     // Existing registered tabs only; do not activate, focus, or create a live agent implicitly.
@@ -30,7 +30,7 @@ async function tick(){
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:["transport.js"]});
     const check=await chrome.tabs.get(tab.id);
     const fresh=await api("/state");
-    if(fresh.paused||(fresh.paused_projects||[]).includes(job.project)||check.active||check.url!==job.url||check.discarded){
+    if(fresh.mode!=="fixture"||fresh.paused||(fresh.paused_projects||[]).includes(job.project)||check.active||check.url!==job.url||check.discarded){
       await api("/finish",{event_id:job.event_id,lease:job.lease,outcome:"NOT_SENT",reason:"TAB_NOT_READY"});job=null;return;
     }
     invoked=true;
