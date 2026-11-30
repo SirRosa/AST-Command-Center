@@ -1,5 +1,9 @@
 # AST Command Center — handoff 2026-11-30
 
+**Decyzja użytkownika — CHAT-ONLY (2026-11-30):** Dyrygenci i Wykonawcy działają wyłącznie w zwykłych rozmowach ChatGPT, korzystając z dotychczasowych narzędzi GitHub/ReMCP. Codex (CLI, SDK, app-server), ChatGPT Work, API modelowe i inne tryby inferencji są poza zakresem; nie używać ich jako transportu, fallbacku ani zależności MVP. Nie czekać na odnowienie ich limitów. Cel: automatyczne przekazanie krótkiego powiadomienia do zwykłego czatu wyłącznie dozwolonym mechanizmem; nie odczytywać odpowiedzi ani prywatnych API, nie obchodzić zabezpieczeń ani limitów. Jeśli brak potwierdzonego dozwolonego sposobu, zgłosić BLOCKED dla autonomii, zachować ręczny panel jako rozwiązanie tymczasowe. Nie oznacza to gwarancji braku limitów samego ChatGPT.
+
+Dostawa CC-A e0d71a200d8a71a8423a9402ee4227fd7ed6d3e0 zawiera eksperyment Codex, który został odrzucony jako kierunek produktu; nie scalać adaptera Codex ani nie wznawiać jego testów po resecie. Historyczny opis poniżej pozostaje dowodem, a nie aktualnym poleceniem. Dostawa CC-B 1aabcb3c23e3900f7f6502c091129da68d630635 oczekuje weryfikacji i integracji niezależnie od CC-A.
+
 ## Adresat: nowy Dyrygent Command Center
 
 Przejmujesz koordynację, nie wszystkie prace wykonawcze. Przeczytaj AGENTS.md, CONDUCTORS.md i PROGRESS.md; deleguj według rozłącznych zakresów. Dotychczasowy stan techniczny poniżej pozostaje ważny. Nie uruchamiaj samodzielnie całego kolejnego cyklu diagnostyki, jeżeli można go oddelegować.

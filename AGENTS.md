@@ -3,6 +3,9 @@
 Obowiązuje wszystkich wykonawców i Dyrygenta. Przed pracą przeczytaj README.md, CONDUCTORS.md, HANDOFF.md, aktualny PROGRESS.md oraz dokumenty dotyczące zadania. Najnowsza jawna decyzja użytkownika ma pierwszeństwo. Zasady zaadaptowane z PWG v3 AGENTS.md i CONDUCTORS.md (main, commit 5e4be8fc568486537f45a5269a55da8bcb2bc9cf).
 
 ## Cel i ograniczenia
+
+**Decyzja użytkownika — CHAT-ONLY (2026-11-30):** Dyrygenci i Wykonawcy działają wyłącznie w zwykłych rozmowach ChatGPT, korzystając z dotychczasowych narzędzi GitHub/ReMCP. Codex (CLI, SDK, app-server), ChatGPT Work, API modelowe i inne tryby inferencji są poza zakresem; nie używać ich jako transportu, fallbacku ani zależności MVP. Nie czekać na odnowienie ich limitów. Cel: automatyczne przekazanie krótkiego powiadomienia do zwykłego czatu wyłącznie dozwolonym mechanizmem; nie odczytywać odpowiedzi ani prywatnych API, nie obchodzić zabezpieczeń ani limitów. Jeśli brak potwierdzonego dozwolonego sposobu, zgłosić BLOCKED dla autonomii, zachować ręczny panel jako rozwiązanie tymczasowe. Nie oznacza to gwarancji braku limitów samego ChatGPT.
+
 - Priorytet: możliwie szybko uzyskać użyteczny Command Center i wznowić PWG v3. Nie rozbudowuj infrastruktury, etapów i raportów bez wpływu na ten cel.
 - GitHub przechowuje zadania, kod, raporty i trwałą wiedzę. Lokalny projekt: D:/0 Sirro/AST-Command-Center. ReMCP służy do prac lokalnych; nie używaj pulpitu, kiedy wystarcza praca w tle.
 - Nie ingeruj w działających agentów PWG v3, Unreal ani ich sloty. Jeden właściciel zapisu danego zakresu plików i jeden właściciel fizycznego pulpitu. Dyrygent przydziela zasoby.

@@ -6,6 +6,8 @@
 
 Jedna lokalna aplikacja koordynująca Dyrygentów i Wykonawców korzystających ze zwykłych rozmów ChatGPT. Użytkownik nie musi ręcznie przenosić raportów i instrukcji ani pilnować kolejności ich dostarczania. Agenci kończą turę po wykonaniu swojej części pracy; nie nasłuchują aktywnie.
 
+**Decyzja użytkownika — CHAT-ONLY (2026-11-30):** Dyrygenci i Wykonawcy działają wyłącznie w zwykłych rozmowach ChatGPT, korzystając z dotychczasowych narzędzi GitHub/ReMCP. Codex (CLI, SDK, app-server), ChatGPT Work, API modelowe i inne tryby inferencji są poza zakresem; nie używać ich jako transportu, fallbacku ani zależności MVP. Nie czekać na odnowienie ich limitów. Cel: automatyczne przekazanie krótkiego powiadomienia do zwykłego czatu wyłącznie dozwolonym mechanizmem; nie odczytywać odpowiedzi ani prywatnych API, nie obchodzić zabezpieczeń ani limitów. Jeśli brak potwierdzonego dozwolonego sposobu, zgłosić BLOCKED dla autonomii, zachować ręczny panel jako rozwiązanie tymczasowe. Nie oznacza to gwarancji braku limitów samego ChatGPT.
+
 ## Środowisko
 
 - **Google Chrome** — docelowa główna przeglądarka użytkownika i pierwsze wspierane środowisko Command Center. Adapter zgodny z Chromium, bez wymogu wspierania innych przeglądarek w pierwszej wersji.

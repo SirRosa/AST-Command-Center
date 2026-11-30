@@ -2,6 +2,8 @@
 
 Model zarządzania zaadaptowany z PWG v3 CONDUCTORS.md (commit 5e4be8fc568486537f45a5269a55da8bcb2bc9cf), zredukowany do potrzeb jednego MVP. Aktualny handoff: HANDOFF.md.
 
+**Decyzja użytkownika — CHAT-ONLY (2026-11-30):** Dyrygenci i Wykonawcy działają wyłącznie w zwykłych rozmowach ChatGPT, korzystając z dotychczasowych narzędzi GitHub/ReMCP. Codex (CLI, SDK, app-server), ChatGPT Work, API modelowe i inne tryby inferencji są poza zakresem; nie używać ich jako transportu, fallbacku ani zależności MVP. Nie czekać na odnowienie ich limitów. Cel: automatyczne przekazanie krótkiego powiadomienia do zwykłego czatu wyłącznie dozwolonym mechanizmem; nie odczytywać odpowiedzi ani prywatnych API, nie obchodzić zabezpieczeń ani limitów. Jeśli brak potwierdzonego dozwolonego sposobu, zgłosić BLOCKED dla autonomii, zachować ręczny panel jako rozwiązanie tymczasowe. Nie oznacza to gwarancji braku limitów samego ChatGPT.
+
 ## 1. Jeden Dyrygent, ograniczona liczba wykonawców
 Dyrygent odpowiada za plan, podział pracy, zależności, przydział zasobów, weryfikację dostaw i integrację. Nie jest domyślnym wykonawcą długiej implementacji lub diagnostyki. Zachowuje własny kontekst na decyzje, wyniki i zależności; nie wczytuje całych logów ani historii chatów. Drobne poprawki są dopuszczalne, jeśli szybsze niż delegowanie.
 
