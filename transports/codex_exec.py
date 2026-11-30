@@ -93,8 +93,10 @@ def quota(exe, cwd, args):
         bucket=data.get("rateLimits") or {}
         windows=[bucket.get(k) for k in ("primary","secondary")]
         used=[w.get("usedPercent") for w in windows if isinstance(w,dict)]
-        if not used or any(type(x) not in (int,float) or not 0<=x<90 for x in used):
-            raise Blocked("included Codex allowance unavailable or below safety margin")
+        if not used or any(type(x) not in (int,float) or not 0<=x<=100 for x in used):
+            raise Blocked("included Codex usage window unavailable")
+        if any(x>=90 for x in used):
+            raise Blocked("included Codex usage at or above safety margin: " + str(used))
         if bucket.get("rateLimitReachedType"):
             raise Blocked("Codex limit reached")
         # No credit purchase, no reset, no extra API billing.
