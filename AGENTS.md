@@ -1,0 +1,19 @@
+# AGENTS.md — AST Command Center
+
+Obowiązuje wszystkich wykonawców i Dyrygenta. Przed pracą przeczytaj README.md, CONDUCTORS.md, HANDOFF.md, aktualny PROGRESS.md oraz dokumenty dotyczące zadania. Najnowsza jawna decyzja użytkownika ma pierwszeństwo. Zasady zaadaptowane z PWG v3 AGENTS.md i CONDUCTORS.md (main, commit 5e4be8fc568486537f45a5269a55da8bcb2bc9cf).
+
+## Cel i ograniczenia
+- Priorytet: możliwie szybko uzyskać użyteczny Command Center i wznowić PWG v3. Nie rozbudowuj infrastruktury, etapów i raportów bez wpływu na ten cel.
+- GitHub przechowuje zadania, kod, raporty i trwałą wiedzę. Lokalny projekt: D:/0 Sirro/AST-Command-Center. ReMCP służy do prac lokalnych; nie używaj pulpitu, kiedy wystarcza praca w tle.
+- Nie ingeruj w działających agentów PWG v3, Unreal ani ich sloty. Jeden właściciel zapisu danego zakresu plików i jeden właściciel fizycznego pulpitu. Dyrygent przydziela zasoby.
+- Nie publikuj kluczy, prywatnych URL rozmów, baz danych, logów zawierających dane osobowe. Nie obchodź zabezpieczeń ani ograniczeń usługi. Automatyczny transport ChatGPT nie jest jeszcze potwierdzony; korzystaj wyłącznie ze wspieranych i dozwolonych mechanizmów. Jeśli brak takiego transportu, zachowaj działający tryb ręczny.
+
+## Wykonanie i dowody
+- Wykonawca otrzymuje cel, zakres własności, granice bezpieczeństwa i kryteria odbioru. Sam wybiera metodę; nie wymaga akceptacji każdego technicznego kroku.
+- Sprawdź HEAD, istniejące zmiany, procesy i blokady. Nie powtarzaj zaakceptowanych testów, chyba że zmiana wpływa na ich ważność. Badaj rzeczywiste problemy, nie mnoż hipotetycznych scenariuszy.
+- Testuj proporcjonalnie do ryzyka. Rozróżniaj PASS, PASS_SCOPED, FAIL, BLOCKED i NOT_RUN; symulacja nie jest testem produkcyjnym. Commituj własne zmiany w uzgodnionej gałęzi, sprawdź rzeczywisty SHA i wynik testów. Nie nadpisuj pracy innego agenta.
+- Raporty i checkpointy zapisuj podczas pracy. Nie zatrzymuj się wyłącznie dla raportu; kontynuuj niezależne działania. Kończ turę przy zakończeniu zadania, rzeczywistej potrzebie interwencji, handoffie lub rzeczywistym ograniczeniu czasu/kontekstu. Nie deklaruj dalszej pracy po zakończeniu tury bez rzeczywistego mechanizmu.
+- W razie wymiany wykonawcy zostaw krótki handoff: stan, SHA, zakres, wyniki, dowody, procesy i blokady, następny krok. Nie zaczynaj zadania od zera.
+
+## Głos i pulpit
+Obowiązuje protokół z README.md i DESKTOP-PROTOCOL.md. Używaj Clementine / polskiego TTS bez zmiany głośności. Obowiązkowy komunikat bezpośrednio przed rzeczywistym przejęciem i po oddaniu pulpitu, oraz istotny postęp przy zajętym pulpicie (orientacyjnie co 5 minut przy dłuższej ciszy). Wskaż ID, wynik, następny test, X/Y jeśli znane i stan pulpitu. Poza slotem unikaj drobnych alertów. Zgłaszaj głosowo niezbędną decyzję lub działanie. Głos nie zastępuje zweryfikowania fokusu i zgody na wejście. Nie rezerwuj pulpitu na przygotowania, nie steruj równocześnie z użytkownikiem. Jeśli głos lub dostęp do właściwego okna nie jest pewny, wstrzymaj fizyczny input i wykonuj niezależną pracę.
