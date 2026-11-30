@@ -192,7 +192,7 @@ class Operator:
         if not visible: out.append('<tr><td colspan="4">Brak zdarzeń. Zarejestruj agentów i źródło projektu.</td></tr>')
         out.append('</tbody></table></div></section><section><h2>3. Projekty i agenci</h2>')
         for p in all_projects:
-            out.append(f'<div class="header"><strong>{esc(p)} · {"PAUSED" if p in projects else "RUNNING"}</strong>'+f("project",b("Wznów projekt" if p in projects else "Wstrzymaj projekt"),project=p,value="0" if p in projects else "1")+'</div>')
+            out.append(f'<div class="header"><strong>{esc(p)} · {"PAUSED (projekt)" if p in projects else "PAUSED (globalnie)" if paused else "RUNNING"}</strong>'+f("project",b("Wznów projekt" if p in projects else "Wstrzymaj projekt"),project=p,value="0" if p in projects else "1")+'</div>')
         out.append('<div class="scroll"><table><tr><th>Projekt / agent</th><th>Stan</th><th>Korelacja</th><th>Rozmowa</th></tr>')
         for a in agents:
             out.append(f'<tr><td>{esc(a["project"])} / {esc(a["id"])}</td><td>{esc(a["state"])}</td><td>{esc(a["correlation"])}</td><td>{self.chat(a["url"])}</td></tr>')
