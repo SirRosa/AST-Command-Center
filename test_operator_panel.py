@@ -1,0 +1,172 @@
+"""Isolated HTTP operator workflow: no browser/account/production data."""
+import json
+import re
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+
+from operator_panel import Operator, make_server, exclusive_home
+
+REPO = "example/test"
+def event(eid, sender, recipient, correlation, typ="TASK_ASSIGNED", release=None, requires_user=False):
+    return {"schema_version":2, "event_id":eid, "project_id":"P", "sender":sender, "recipient":recipient,
+            "type":typ, "task_id":"task", "correlation_id":correlation, "created_at":"2026-11-30T00:00:00Z",
+            "document":{"repository":REPO,"commit":"a"*40,"path":"tasks/example.md"},
+            "release_turn":release is not None, "release_correlation_id":release, "requires_user":requires_user}
+
+class ManualWorkflow(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.op=Operator(Path(self.temp.name), fixture=True)
+        self.server=make_server(self.op,0)
+        self.url=f"http://127.0.0.1:{self.server.server_port}"
+        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True)
+        self.thread.start()
+        self.post("register",project="P",agent="C",url=self.url+"/fixture/c")
+        self.post("register",project="P",agent="W",url=self.url+"/fixture/w")
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.temp.cleanup()
+
+    def get(self):
+        with urlopen(self.url+"/",timeout=5) as r:
+            return r.read().decode()
+
+    def post(self,action,expected=200,**fields):
+        data=urlencode({"action":action,"csrf":self.op.csrf,**fields}).encode()
+        req=Request(self.url+"/",data=data,headers={"Origin":self.url,"Content-Type":"application/x-www-form-urlencoded"})
+        try:
+            with urlopen(req,timeout=5) as r:
+                self.assertEqual(expected,r.status)
+                return r.read().decode()
+        except HTTPError as e:
+            self.assertEqual(expected,e.code)
+            return e.read().decode()
+
+    def state(self,eid):
+        return next(e["state"] for e in self.op.q.state()["events"] if e["id"]==eid)
+
+    def lease(self,eid):
+        with self.op.q.db() as c:
+            return c.execute("SELECT lease FROM events WHERE id=?",(eid,)).fetchone()[0]
+
+    def claim(self,eid,expected=200,ready="yes"):
+        return self.post("claim",expected,event=eid,ready=ready)
+
+    def finish(self,eid,outcome,expected=200):
+        return self.post("finish",expected,event=eid,lease=self.lease(eid),outcome=outcome,checked="yes")
+
+    def test_cycle_and_dedup(self):
+        q=self.op.q
+        t1=event("task1","C","W","turn1")
+        self.assertTrue(q.ingest(t1,REPO))
+        self.claim("task1",400)
+        self.post("pause",value="0")
+        self.claim("task1",400,ready="no")
+        self.assertIn("Agent gotowy",self.get())
+        self.post("project",project="P",value="1")
+        self.claim("task1",400)
+        self.post("project",project="P",value="0")
+        page=self.claim("task1")
+        self.assertIn("Kopiuj wiadomość",page)
+        self.assertIn("correlation_id: turn1",page)
+        self.finish("task1","SENT")
+        self.assertEqual("DELIVERED",self.state("task1"))
+        self.assertFalse(q.ingest(t1,REPO))
+        q.ingest(event("task2","C","W","turn2"),REPO)
+        self.claim("task2",400)
+        q.ingest(event("report","W","C","report1","REPORT_READY","turn1"),REPO)
+        self.claim("report")
+        self.finish("report","SENT")
+        q.ingest(event("release","C","W","release1","TURN_RELEASED","report1"),REPO)
+        self.assertEqual("RECORDED",self.state("release"))
+        self.claim("task2")
+        self.finish("task2","SENT")
+        self.claim("task1",400)
+
+    def test_uncertain_and_restart(self):
+        q=self.op.q
+        q.ingest(event("t","C","W","t1"),REPO)
+        self.post("pause",value="0")
+        self.claim("t")
+        self.finish("t","UNCERTAIN")
+        self.assertEqual("UNCERTAIN",self.state("t"))
+        self.post("reconcile",400,event="t",outcome="NOT_SENT",checked="yes")
+        self.post("pause",value="1")
+        self.post("reconcile",event="t",outcome="NOT_SENT",checked="yes")
+        self.assertEqual("QUEUED",self.state("t"))
+        self.post("pause",value="0")
+        self.claim("t")
+        q.recover()
+        self.assertEqual("UNCERTAIN",self.state("t"))
+        self.assertTrue(q.state()["paused"])
+        self.post("reconcile",event="t",outcome="SENT",checked="yes")
+        self.assertEqual("DELIVERED",self.state("t"))
+        self.post("pause",value="0")
+        self.claim("t",400)
+
+    def test_not_sent_resource_and_blocked(self):
+        q=self.op.q
+        self.post("resource",project="P",agent="W",resource="UE")
+        q.ingest(event("t","C","W","t1"),REPO)
+        q.ingest(event("blocked","W","C","b1","BLOCKED",requires_user=True),REPO)
+        self.post("pause",value="0")
+        self.claim("blocked",400)
+        self.claim("t")
+        self.assertEqual("UE",q.state()["resource_locks"][0]["resource"])
+        self.finish("t","NOT_SENT")
+        self.assertEqual("QUEUED",self.state("t"))
+        self.assertFalse(q.state()["resource_locks"])
+        self.claim("t",400)  # core retry delay
+        self.assertEqual("BLOCKED",self.state("blocked"))
+
+    def test_security_and_stale_finish(self):
+        q=self.op.q
+        q.ingest(event("t","C","W","t1"),REPO)
+        self.post("pause",value="0")
+        self.claim("t")
+        stale=self.lease("t")
+        self.finish("t","SENT")
+        self.post("finish",400,event="t",lease=stale,outcome="NOT_SENT",checked="yes")
+        for origin,token in [("https://example.com",self.op.csrf),(self.url,"bad")]:
+            req=Request(self.url+"/",data=urlencode({"action":"pause","value":"1","csrf":token}).encode(),headers={"Origin":origin})
+            with self.assertRaises(HTTPError) as ctx: urlopen(req,timeout=5)
+            self.assertEqual(403,ctx.exception.code)
+        self.assertFalse(q.state()["paused"])
+        self.assertEqual("DELIVERED",self.state("t"))
+
+    def test_targeted_claim_preserves_agent_order(self):
+        q=self.op.q
+        q.ingest(event("first","C","W","t1"),REPO)
+        q.ingest(event("second","C","W","t2"),REPO)
+        self.post("pause",value="0")
+        self.claim("second",400)
+        self.assertEqual("QUEUED",self.state("first"))
+        self.claim("first")
+        self.finish("first","SENT")
+
+    def test_same_home_exclusive(self):
+        home=Path(self.temp.name)
+        with exclusive_home(home):
+            with self.assertRaises(RuntimeError):
+                with exclusive_home(home):
+                    self.fail("second instance accepted")
+        with exclusive_home(home):
+            pass
+
+    def test_source_configuration(self):
+        self.post("source",project="P",repo=REPO,branch="main",directory="events")
+        self.assertTrue((Path(self.temp.name)/"source-P"/".git").exists())
+        self.assertEqual(REPO,self.op.config["sources"][0]["repository"])
+        self.post("source",400,project="P",repo=REPO,branch="main",directory="events")
+        self.assertEqual(self.op.config,Operator(Path(self.temp.name),True).config)
+
+if __name__=="__main__":
+    unittest.main()
