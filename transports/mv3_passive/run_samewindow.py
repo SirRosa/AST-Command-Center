@@ -22,6 +22,11 @@ SCOPE={
  "v016-finish":("A","CONTROL","TURN_RELEASED","v016-finish-turn","v016-ba-turn",PREFIX+"final-a.md"),
 }
 ORDER=tuple(SCOPE)
+INSTALLED={
+ "manifest.json":"95d95c6a7c0f75eff63d996fe0c3fa0167bda0e9",
+ "worker.js":"aa1e7f1094bd09b2465e36c7a340fb09bf435b0d",
+ "transport.js":"c865aa379f1daea8b04c1759b39508c2963cbbc5",
+}
 def require(ok,msg):
     if not ok:raise RuntimeError(msg)
 def read(p):return json.loads(Path(p).read_text(encoding="utf-8"))
@@ -59,7 +64,7 @@ class ScopedSession(RegisteredSession):
                 if d!={} or self.closed or self.offered or self.taken or not self._route_ok():return {}
                 self.offered=True;self._contacts+=1
                 return dict(route=self.route,project=PROJECT,recipient=self.recipient,event_id=self.event["event_id"],correlation_id=self.event["correlation_id"])
-        if path=="/target":raise ValueError("LEGACY_TARGET_DISABLED")
+        if path=="/target" or not self.offered:raise ValueError("SCOPED_TARGET_REQUIRED")
         return super()._handle(path,d)
     def wait_for_binding(self,timeout=85):
         end=time.monotonic()+timeout
@@ -90,6 +95,7 @@ def reconcile_prior(q,root,next_e,receipt_path):
     print("PRIOR_RECEIPT_RECONCILED_AND_RELEASED",flush=True)
 def run(root,installation,event_path,receipt_path=None):
     e=scoped_event(event_path);eid=e["event_id"]
+    require(all(gitblob(installation/"extension"/n)==sha for n,sha in INSTALLED.items()),"INSTALLED_VERSION_PIN_MISMATCH")
     q=Queue(root/"queue.sqlite3",reference_format="plain")
     require(q.state()["paused"],"QUEUE_NOT_PAUSED")
     # Unique attempt directory survives browser reload and process failure.
