@@ -87,8 +87,8 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
   await chrome.storage.session.set({grants:gs});
   if(!gs.length){await chrome.alarms.clear(ALARM);return;}
   // One authenticated localhost query; do not touch any chat when broker absent.
-  let target,diagnostic=false;
-  try{const offer=await rpc("/target",{});target=offer.route;diagnostic=offer.mode==="draft_structure";}catch(_){return;}
+  let target,diagnostic=false,expectedHash="";
+  try{const offer=await rpc("/target",{});target=offer.route;diagnostic=offer.mode==="draft_structure";expectedHash=diagnostic&&matchesText(offer.expected_sha256,HASH)?offer.expected_sha256:"";}catch(_){return;}
   if(typeof target!=="string"||!ROUTE.test(target))return;
   const selected=selectedGrant(gs,target);
   if(!selected){await observe(target,"NO_GRANTED_TARGET");return;}
@@ -105,7 +105,7 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
     // Separate no-effect path: an existing draft is the subject of inspection,
     // not authorization to modify or send it. Never poll, claim or authorize.
     try{
-     const p=await inject(g,"inspect","",Date.now()+10000);
+     const p=await inject(g,"inspect",expectedHash,Date.now()+10000);
      const ack=await rpc("/inspect",{route:target,binding:g.binding,inspection:p.result});
      if(ack.accepted!==true)throw Error("INSPECT_REJECTED");
      await badge(g.tabId,"DIAG","Draft structure observed only; no action");
@@ -213,10 +213,36 @@ async function operate(url,phase,prompt,deadline){
    if(style.display==="none"||style.visibility!=="visible"||style.opacity==="0")unsupported("HIDDEN_OR_NONEDITABLE");
    return style;
   };
+  // Narrow candidate for the actual P04 empty aria-hidden icon subtree.
+  // Only ignore it adjacent to an exact pinned URL; no embedded controls,
+  // links, external resources, nonempty text, or arbitrary hidden elements.
+  const pinnedURL=/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/blob\/[a-f0-9]{40}\/[A-Za-z0-9_./%&-]+$/;
+  function emptyLinkDecoration(n){
+   if(n.tagName!=="SPAN"||n.getAttribute("aria-hidden")!=="true"||n.getAttribute("contenteditable")!=="false"||n.textContent!==""||n.hidden||n.hasAttribute("inert"))return false;
+   const parent=n.parentElement;
+   if(!parent||parent.tagName!=="SPAN"||parent.lastChild!==n||!pinnedURL.test(parent.textContent))return false;
+   const kids=Array.from(n.children),empty=x=>x.textContent===""&&Array.from(x.childNodes).every(c=>c.nodeType===Node.ELEMENT_NODE||(c.nodeType===Node.TEXT_NODE&&c.nodeValue===""));
+   if(!empty(n)||kids.length!==2||kids.some(x=>x.tagName!=="SPAN"||!empty(x)))return false;
+   const [wrap,tail]=kids;
+   if(wrap.getAttribute("contenteditable")!=="false"||wrap.children.length!==1||tail.childNodes.length!==0)return false;
+   const svg=wrap.children[0];
+   if(svg.localName!=="svg"||svg.namespaceURI!=="http://www.w3.org/2000/svg"||!empty(svg)||svg.children.length!==1)return false;
+   const path=svg.children[0];
+   if(path.localName!=="path"||path.namespaceURI!==svg.namespaceURI||path.childNodes.length!==0||!path.hasAttribute("d"))return false;
+   // Fixed icon-only structure; do not allow any resource-bearing or
+   // interactive attributes or attachment metadata. SVG style can be
+   // normal editor decoration, but never URL-valued attributes.
+   for(const node of [n,wrap,tail,svg,path]){
+    if(Array.from(node.attributes).some(a=>!/^(class|style|aria-hidden|contenteditable|width|height|viewbox|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|d|focusable|xmlns|data-testid)$/i.test(a.name)||/url\s*\(/i.test(a.value)))return false;
+    if(node.hasAttribute("data-testid")||node.hasAttribute("tabindex")||node.hasAttribute("href")||node.hasAttribute("src")||node.hasAttribute("role")||node.hasAttribute("title"))return false;
+   }
+   return true;
+  }
   const inline=(n,depth=0)=>{
    if(depth>12)unsupported("DEPTH");
    if(n.nodeType===Node.TEXT_NODE)return n.nodeValue;
    if(n.nodeType!==Node.ELEMENT_NODE)unsupported("NODE_TYPE");
+   if(emptyLinkDecoration(n))return "";
    const style=permitted(n);
    if(n.tagName==="BR")return "\n";
    if(n.tagName==="A"){
@@ -266,12 +292,12 @@ async function operate(url,phase,prompt,deadline){
  };
  // Only tag categories and fixed boolean markers. No raw text, CSS,
  // links, class names, attributes, outerHTML, or other chat output.
- function inspectDraft(){
-  const blank=status=>({status,nodes:[],truncated:false});
+ async function inspectDraft(){
+  const blank=status=>({status,nodes:[],truncated:false,readback:"NOT_AVAILABLE"});
   if(stateProblem())return blank("PRECONDITION_FAILED");
   const c=find();if(!c)return blank("COMPOSER_UNAVAILABLE");
   const tags=new Set(["P","DIV","SPAN","A","BR","B","STRONG","EM","I","CODE","PRE","UL","OL","LI","IMG","VIDEO","IFRAME"]);
-  const tag=n=>tags.has(n.tagName)?n.tagName:"OTHER";
+  const tag=n=>n.namespaceURI==="http://www.w3.org/2000/svg"&&["svg","path"].includes(n.localName)?n.localName.toUpperCase():tags.has(n.tagName)?n.tagName:"OTHER";
   const nodes=[];let truncated=false;
   function walk(parent,depth){
    for(const n of parent.children){
@@ -295,7 +321,16 @@ async function operate(url,phase,prompt,deadline){
   }
   walk(c.e,1);
   if(stateProblem())return blank("PRECONDITION_FAILED");
-  return {status:"STRUCTURE_ONLY",nodes,truncated};
+  let readback="NOT_REQUESTED";
+  if(/^[a-f0-9]{64}$/.test(prompt)){
+   try{
+    const value=logicalDraftText(c.e);
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join("");
+    readback=digest===prompt?"MATCH":"MISMATCH";
+   }catch(_){readback="UNSUPPORTED";}
+  }
+  if(stateProblem())return blank("PRECONDITION_FAILED");
+  return {status:"STRUCTURE_ONLY",nodes,truncated,readback};
  }
  if(phase==="inspect")return inspectDraft();
  if(phase==="deliver"){

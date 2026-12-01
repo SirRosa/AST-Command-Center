@@ -21,7 +21,7 @@ function harness(opts={}){
    assert.equal(target.tabId,1);assert.deepEqual(Array.from(target.documentIds),[grant.doc]);
    assert.equal(args[0],route);trace.push("inject:"+args[1]);
    if(args[1]==="inspect"){
-    assert.equal(args[2],"");return [{frameId:0,documentId:grant.doc,result:{status:"STRUCTURE_ONLY",nodes:[],truncated:false}}];
+    assert.equal(args[2],"");return [{frameId:0,documentId:grant.doc,result:{status:"STRUCTURE_ONLY",nodes:[],truncated:false,readback:"NOT_REQUESTED"}}];
    }
    if(args[1]==="deliver"){
     assert.equal(args[2],prompt);if(opts.injectError)throw Error("fixture injection failed");sent.push(args[2]);

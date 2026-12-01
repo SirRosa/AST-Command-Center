@@ -93,7 +93,7 @@ class Test(unittest.TestCase):
             self.assertEqual(self.post("/poll",{"binding":B,"route":ROUTE})[0],400)
             with self.assertRaises(RuntimeError):s.invoke(self.command(B,"never"),lambda:True)
             with self.assertRaises(RuntimeError):s.wait_for_binding(1)
-            shape={"status":"STRUCTURE_ONLY","nodes":[{"tag":"BR","parent":"P","depth":2,"flags":["TRAILING_BREAK","EMPTY_TEXT","LEAF"]}],"truncated":False}
+            shape={"status":"STRUCTURE_ONLY","nodes":[{"tag":"BR","parent":"P","depth":2,"flags":["TRAILING_BREAK","EMPTY_TEXT","LEAF"]}],"truncated":False,"readback":"NOT_REQUESTED"}
             bad={**shape,"nodes":[{**shape["nodes"][0],"flags":["private arbitrary string"]}]}
             self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":bad})[0],400)
             self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":shape},"bad")[0],403)
@@ -103,6 +103,16 @@ class Test(unittest.TestCase):
             self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":shape})[0],400)
             self.assertFalse(s.taken);self.assertFalse(s.authorize_called)
             self.assertIsNone(s.command)
+    def test_diagnostic_digest_returns_only_comparison(self):
+        digest="a"*64
+        with RegisteredSession(self.install,self.db,P,"R",timeout=8,diagnostic_only=True,expected_sha256=digest) as s:
+            self.assertEqual(self.post("/target",{}),(200,{"route":ROUTE,"mode":"draft_structure","expected_sha256":digest}))
+            shape={"status":"STRUCTURE_ONLY","nodes":[],"truncated":False,"readback":"MATCH"}
+            self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":{**shape,"readback":"arbitrary"}})[0],400)
+            self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":{**shape,"readback":"NOT_REQUESTED"}})[0],400)
+            self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":shape}),(200,{"accepted":True}))
+            self.assertEqual(s.wait_for_inspection(),shape)
+            self.assertFalse(s.taken);self.assertFalse(s.authorize_called)
     def test_ambiguous_binding_fails_closed(self):
         with RegisteredSession(self.install,self.db,P,"R",timeout=8) as s:
             self.post("/poll",{"binding":B,"route":ROUTE})
