@@ -1,0 +1,15 @@
+# CC-D DEC-004 — PANEL_FIX_COMPLETE_OFFLINE_SCOPED
+
+Date: 2026-12-01. Decision: tasks/CC-DEC-004.md on main. Assigned baseline b3a52976e59164a0b8f5b7f816cef540eaaf1772. Tested checkout 3d36690f4d3d2b58dbac683637271e8a7bdd338b. No local slots, user profile, PWG, real conversations or REF03 rerun.
+
+## Fix
+- Forbidden: REF03 demonstrated that Referrer-Policy no-referrer caused native Chrome form POST Origin:null. Set response policy to same-origin; do not accept null, missing or foreign Origin. Host remains exactly 127.0.0.1:server_port; POST path exactly /; CSRF comparison, content type, length, duplicate-field and action guards unchanged. Existing CSP, no-store, nosniff, external conversation links with noreferrer remain unchanged.
+- Not found: GET /?utm_source=<value> now renders the ordinary panel. Only the observed tracking key is accepted, exactly one nonempty value of at most 256 characters, entire request target at most 1024 characters; no value reflected or interpreted. Clean GET / unchanged; unknown, duplicate, malformed or additional query keys, decorated script path and other routes still rejected. No POST query routing or expanded host permissions.
+- No changes to Queue, monitor, CLI or production transport. MANUAL_ONLY remains; deployment and real automated readiness/transport outside scope.
+
+## Verified Windows evidence
+[CI 46620453823](https://github.com/SirRosa/AST-Command-Center/actions/runs/46620453823), job 142548515970, SUCCESS, exact checkout 3d36690f4d3d2b58dbac683637271e8a7bdd338b; logs verified, 10/10 tests PASS in 17.659 s. Actual Chrome/158.0.8127.89, disposable isolated profile, native HTML form button clicks on actual panel (no fetch or forged Origin), HTTP observer only. Two distinct registrations from clean and decorated root each emitted exact same-origin POST / and returned 200; invalid CSRF native submission returned 403 with no additional registration. All tests passed, including browser/Node bridge exit and Windows profile cleanup checks. HTTP suite 9/9 covers valid/invalid GET and Host/Origin (including null and missing)/CSRF/POST path, no unauthorized state mutation and existing panel cycle regression. First CI 46620376940: 9/9 HTTP PASS, Chrome harness error before submission due to hidden input named action shadowing form.action; fixed harness only by using getAttribute in 3d36690. Final CI clean SUCCESS.
+Reproduce on Windows with Chrome and Node 22: python -B -m unittest -v test_operator_panel test_operator_panel_chrome. CDP only drives this disposable panel test, not real chats. Temporary branch-specific workflow removed after successful verification; conductor may add the new Chrome test to the permanent Windows workflow when integrating.
+
+## Scope / handoff
+Only operator_panel.py, test_operator_panel.py, test_operator_panel_chrome.py and this report in final delta. Main untouched by CC-D; no changes to other agents' branches or local installation. Conductor owns integration and deployment. The verified REF03 manual delivery remains accepted; this test fixes its panel regression without repeating REF03. Real production deployment NOT_RUN.

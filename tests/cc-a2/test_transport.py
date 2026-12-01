@@ -98,15 +98,22 @@ class Browser:
                                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             portfile=self.profile/"DevToolsActivePort"
             for _ in range(150):
-                if portfile.exists():
-                    break
+                # Windows can create the endpoint file before releasing its
+                # write handle. Wait for a complete readable endpoint, bounded
+                # to fixture setup; no transport retry or relaxed guard.
+                try:
+                    parts=portfile.read_text().splitlines()
+                    if len(parts)>=2 and parts[0].isdigit() and parts[1].startswith("/devtools/"):
+                        port,path=parts[:2]
+                        break
+                except (FileNotFoundError,PermissionError):
+                    pass
                 # Windows Chrome may hand off from its launcher process before port creation.
                 if os.name!="nt" and self.chrome.poll() is not None:
                     raise RuntimeError("isolated Chrome exited")
                 time.sleep(.1)
-            if not portfile.exists():
+            else:
                 raise RuntimeError("isolated Chrome debug port unavailable")
-            port,path=portfile.read_text().splitlines()[:2]
             self.bridge=subprocess.Popen([node,str(Path(__file__).with_name("bridge.cjs")),
                                           "ws://127.0.0.1:"+port+path],
                                          stdin=subprocess.PIPE,stdout=subprocess.PIPE,

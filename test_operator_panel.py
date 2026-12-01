@@ -142,6 +142,49 @@ class ManualWorkflow(unittest.TestCase):
         self.assertFalse(q.state()["paused"])
         self.assertEqual("DELIVERED",self.state("t"))
 
+    def test_get_root_tracking_allowlist_and_headers(self):
+        for path in ("/", "/?utm_source=chatgpt.com", "/?utm_source=chat%20link"):
+            with urlopen(self.url+path,timeout=5) as r:
+                self.assertEqual(200,r.status)
+                self.assertEqual("same-origin",r.headers["Referrer-Policy"])
+                self.assertEqual("no-store",r.headers["Cache-Control"])
+                self.assertIn("form-action 'self'",r.headers["Content-Security-Policy"])
+                self.assertIn("AST Command Center",r.read().decode())
+        marker="tracking-marker-not-panel-data"
+        with urlopen(self.url+"/?utm_source="+marker,timeout=5) as r:
+            self.assertNotIn(marker,r.read().decode())
+        for path in ("/?utm_source=", "/?utm_source=x&utm_source=y",
+                     "/?utm_source=x&action=pause", "/?unknown=x",
+                     "/?utm_source="+("x"*257), "/?utm_source",
+                     "/copy.js?utm_source=x", "/missing?utm_source=x"):
+            with self.subTest(path=path[:80]):
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(self.url+path,timeout=5)
+                self.assertEqual(404,ctx.exception.code)
+        self.assertTrue(self.op.q.state()["paused"])
+
+    def test_host_origin_csrf_and_post_route_remain_strict(self):
+        data=urlencode({"action":"pause","value":"0","csrf":self.op.csrf}).encode()
+        valid={"Origin":self.url,"Content-Type":"application/x-www-form-urlencoded"}
+        for path,headers,body in (
+            ("/",{"Host":"untrusted.invalid"},None),
+            ("/?utm_source=chatgpt.com",{"Host":"untrusted.invalid"},None),
+            ("/",{**valid,"Host":"untrusted.invalid"},data),
+            ("/",{**valid,"Origin":"null"},data),
+            ("/",{"Content-Type":valid["Content-Type"]},data),
+            ("/",{**valid,"Origin":"https://example.com"},data),
+            ("/",valid,urlencode({"action":"pause","value":"0","csrf":"bad"}).encode()),
+            ("/?utm_source=chatgpt.com",valid,data),
+            ("/missing",valid,data),
+        ):
+            with self.subTest(path=path,headers=headers):
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(self.url+path,data=body,headers=headers),timeout=5)
+                self.assertEqual(403,ctx.exception.code)
+                self.assertTrue(self.op.q.state()["paused"])
+        self.post("pause",value="0")
+        self.assertFalse(self.op.q.state()["paused"])
+
     def test_targeted_claim_preserves_agent_order(self):
         q=self.op.q
         q.ingest(event("first","C","W","t1"),REPO)
