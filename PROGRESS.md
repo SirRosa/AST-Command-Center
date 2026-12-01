@@ -175,3 +175,17 @@ All DEC-007 deliveries read directly from GitHub after user notified completion.
 | CC-D | integration/cc-dec-006 | ACCEPTED; no new work until evidence requiring integration |
 
 C and A2 share pinned baseline 1bb22c99f031d11cd3e7d8cdfaa9d21b82da2681. Branches created. C isolated disposable fixture host mutation granted conditionally only, no DESKTOP/UE/HEAVY_IO/PWG/shared checkout or production changes; verify device permission and absence of conflicts first. A2 all local slots denied. A2 minimal transactional admission slice, managed mode remains closed/fixture-only until full generational turn/release binding and cutover accepted. No autonomous actual transport, readiness UNKNOWN_BLOCKED, MANUAL_ONLY; real handoff and calibration NOT_RUN. Conductor performed GitHub only; no local operations. Next accept C actual smoke and decide manual pilot; A2 offline delivery independently.
+
+## 2026-12-01 — CC-2 DEC-009
+
+CC-C ISOLATED_REMCP_SMOKE ACCEPTED_RUNTIME_SCOPED_FIXTURE 337d49536c9fab2163c97c47669c494c19681e0f: report-only diff, exact baseline and harness pin; executor recorded actual ReMCP Windows exit 0, ten checks, run 258ea32754f353f6, independent cleanup checks absent directory/listener/PID. Conductor reviewed recorded evidence without independently rerunning or contacting host. No real GitHub event admission/ChatGPT delivery/provisioning/calibration proof. PR #17 -> main 95027a87411987c09004650536a99d02297dc97c. Isolated slot released per report. CC-A2 GENERATION_INGRESS_BASE ACCEPTED_OFFLINE_SCOPED 19e7943e72db596b241338dab202f34e7e7e371c: ref/diff/report, targeted guard/pin/poll code and actual Windows CI 46632935408/job 142591915206 verified, tested SHA a1737ad42efc353ef6327215e226707e562e1061, 18/18 PASS. Post-test only report/workflow removal. PR #18 -> integration/cc-dec-008 6310dfdf17e83c506d9c69a2c8f1abcd8658746e; verified seven expected files vs main. Combined CI NOT_RUN, base not merged to main. Managed mode fixture admission only, no dispatch/release/resume/cutover; no OS/real producer identity proof.
+
+[DEC-009](tasks/CC-DEC-009.md), decision commit 203b1a79e0bb8f1893c0593c539e86b957a1b10b.
+
+| ID | Branch | Assignment |
+|---|---|---|
+| CC-D | integration/cc-dec-008 | FINAL_DEC008_VERIFY START_AUTHORIZED_OFFLINE |
+| CC-A2 | work/cc-a2-turn-binding | GENERATION_TURN_BINDING START_AUTHORIZED_OFFLINE |
+| CC-C | work/cc-c-manual-pilot | MANUAL_SCOPED_PILOT START_AUTHORIZED_CONDITIONAL |
+
+D/A2 baseline 6310dfdf17e83c506d9c69a2c8f1abcd8658746e, separate branches and ownership; D tests/workflow only, coordinate defects before edits to A2 scope. C baseline 95027a87411987c09004650536a99d02297dc97c independent of managed ingress, novel actual GitHub scoped admission and operator-assisted task/report roundtrip, no automatic UI access. C isolated slot conditional only own disposable pilot, no DESKTOP/UE/HEAVY_IO/PWG/production; user manually relays test messages if needed, no unattended listener awaiting user. D/A2 all local slots denied. No local operations by conductor. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED; auto transport/real handoff/calibration NOT_RUN. Next: D integration acceptance and main merge, A2 next-slice review, C actual pilot or precise operator action checkpoint.
