@@ -1,9 +1,9 @@
 name: Windows Command Center regression
 on:
   push:
-    branches: [main, integration/cc-mvp]
+    branches: [main, integration/cc-mvp, integration/cc-dec-004]
   pull_request:
-    branches: [main, integration/cc-mvp]
+    branches: [main, integration/cc-mvp, integration/cc-dec-004]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,7 +26,9 @@ jobs:
           Write-Host "TESTED_SHA=$actual"
           if ($actual -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
       - name: Queue, panel, requests, monitor and recovery
-        run: python -B -m unittest -v test_command_center test_turn_cycle test_recovery test_resources test_operator_panel test_cc_requests test_agent_monitor test_desktop_control
+        run: python -B -m unittest -v test_command_center test_turn_cycle test_recovery test_resources test_operator_panel test_cc_requests test_agent_monitor test_desktop_control test_agent_control
+      - name: Native Chrome operator forms
+        run: python -B -m unittest -v test_operator_panel_chrome
       - name: Existing HTTP and service-worker fixtures
         shell: pwsh
         run: |
@@ -47,6 +49,8 @@ jobs:
           python -B tests/cc-a2/test_mv3_broker.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tests/cc-a2/test_readiness_probe.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/cc-a2/test_readiness_mv3.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch official Chrome for Testing (disposable runner only)
         shell: pwsh
