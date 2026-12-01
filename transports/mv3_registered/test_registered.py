@@ -58,12 +58,31 @@ class Test(unittest.TestCase):
                 self.assertEqual(self.post("/result",{**key,"result":bad})[0],400)
             self.assertEqual(self.post("/result",{**key,"result":result}),(200,{"accepted":True}))
             t.join(3);self.assertFalse(t.is_alive());self.assertEqual(calls,[1]);self.assertEqual(out,[{"taken":True,"result":result,"status":"NOT_SENT"}])
+            self.assertEqual(s.diagnostics()["stage"],"RESULT_RECEIVED")
+            self.assertTrue(s.diagnostics()["authorization_called"])
+            self.assertTrue(s.diagnostics()["result_received"])
             with self.assertRaises(RuntimeError):s.invoke(cmd,auth)
     def test_same_install_and_binding_two_separate_events(self):
         self.run_attempt("event-one");self.run_attempt("event-two")
         self.assertEqual(json.loads((self.install/"local.json").read_text()),self.cfg)
         with self.assertRaises(FileExistsError):provision(Path(__file__).parent,self.install)
     def test_denied_authorization(self):self.run_attempt("denied",False)
+    def test_observations_are_redacted_and_advisory(self):
+        with RegisteredSession(self.install,self.db,P,"R",timeout=8) as s:
+            self.assertEqual(s.diagnostics()["observation"],"NO_BROKER_CONTACT")
+            self.assertEqual(self.post("/target",{}),(200,{"route":ROUTE}))
+            self.assertEqual(self.post("/observe",{"route":ROUTE,"reason":"NO_GRANTED_TARGET"},"bad")[0],403)
+            self.assertEqual(self.post("/observe",{"route":ROUTE+"x","reason":"NO_GRANTED_TARGET"})[0],400)
+            self.assertEqual(self.post("/observe",{"route":ROUTE,"reason":"arbitrary private text"})[0],400)
+            self.assertEqual(self.post("/observe",{"route":ROUTE,"reason":"PREFLIGHT_BLOCKED"}),(200,{"accepted":True}))
+            self.assertIsNone(s.wait_for_binding(.01))
+            d=s.diagnostics()
+            self.assertEqual(d,dict(stage="WAIT_BINDING",observation="PREFLIGHT_BLOCKED",contacts=1,polls=0,taken=False,authorization_called=False,result_received=False))
+            self.assertNotIn(ROUTE,json.dumps(d))
+            self.assertEqual(self.post("/poll",{"binding":B,"route":ROUTE}),(200,{"request":None}))
+            self.assertEqual(s.diagnostics()["stage"],"BINDING_OBSERVED")
+            self.assertEqual(s.diagnostics()["polls"],1)
+            self.assertEqual(s.wait_for_binding(1).binding,B)
     def test_ambiguous_binding_fails_closed(self):
         with RegisteredSession(self.install,self.db,P,"R",timeout=8) as s:
             self.post("/poll",{"binding":B,"route":ROUTE})

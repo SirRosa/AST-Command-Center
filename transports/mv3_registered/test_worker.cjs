@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm"), path=require("node:path");
 const worker=fs.readFileSync(path.join(__dirname,"worker.js"),"utf8");
 const now=Date.now();
-const ctx=vm.createContext({Date:{now:()=>now},importScripts(){},chrome:{
+const ctx=vm.createContext({Date:{now:()=>now},TextEncoder,importScripts(){},chrome:{
  runtime:{onStartup:{addListener(){}},onInstalled:{addListener(){}}},
  action:{onClicked:{addListener(){}}},tabs:{onRemoved:{addListener(){}}},
  alarms:{onAlarm:{addListener(){}}}
@@ -21,5 +21,5 @@ assert.equal(ctx.tab({id:1,url:r,status:"complete"},g),true);
 assert.equal(ctx.tab({id:1,url:other,status:"complete"},g),false);
 const cmd={route:r,binding:g.binding,request_id:"c".repeat(32),project:"P",recipient:"R",event_id:"event",correlation_id:"turn",prompt:"Queue prompt",prompt_sha256:"d".repeat(64),deadline:now+50000};
 assert.equal(ctx.matches(cmd,g),true);
-for(const patch of [{route:other},{binding:b.binding},{deadline:now-1},{deadline:g.until+1},{prompt:""},{request_id:"bad"},{event_id:"bad id"}])assert.equal(ctx.matches({...cmd,...patch},g),false);
+for(const patch of [{route:other},{binding:b.binding},{deadline:now-1},{deadline:g.until+1},{prompt:""},{request_id:"bad"},{event_id:"bad id"},{project:undefined},{recipient:42},{prompt:"ż".repeat(4097)}])assert.equal(ctx.matches({...cmd,...patch},g),false);
 console.log("GRANTED_TARGET_ONLY_AND_COMMAND_BINDING_PASS");

@@ -5,8 +5,9 @@ const ALARM="cc-registered-poll", GRANT_MS=2*60*60*1000, MAX_GRANTS=50;
 const ROUTE=/^https:\/\/chatgpt\.com\/c\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const HEX=/^[a-f0-9]{32}$/, HASH=/^[a-f0-9]{64}$/, ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 let busy=false;
-const validGrant=g=>g&&Number.isInteger(g.tabId)&&typeof g.doc==="string"&&g.doc.length>0&&ROUTE.test(g.route)&&HEX.test(g.binding)&&Number.isFinite(g.until)&&g.until>Date.now();
-const match=(a,g)=>a&&a.binding===g.binding&&a.route===g.route&&HEX.test(a.request_id)&&ID.test(a.project)&&ID.test(a.recipient)&&ID.test(a.event_id)&&ID.test(a.correlation_id)&&typeof a.prompt==="string"&&a.prompt.length>0&&a.prompt.length<=8192&&HASH.test(a.prompt_sha256)&&Number.isFinite(a.deadline)&&a.deadline>Date.now()&&a.deadline<=g.until;
+const matchesText=(v,re)=>typeof v==="string"&&re.test(v);
+const validGrant=g=>g&&Number.isInteger(g.tabId)&&g.tabId>=0&&typeof g.doc==="string"&&g.doc.length>0&&matchesText(g.route,ROUTE)&&matchesText(g.binding,HEX)&&Number.isFinite(g.until)&&g.until>Date.now();
+const match=(a,g)=>a&&a.binding===g.binding&&a.route===g.route&&matchesText(a.request_id,HEX)&&[a.project,a.recipient,a.event_id,a.correlation_id].every(v=>matchesText(v,ID))&&typeof a.prompt==="string"&&a.prompt.length>0&&new TextEncoder().encode(a.prompt).length<=8192&&matchesText(a.prompt_sha256,HASH)&&Number.isFinite(a.deadline)&&a.deadline>Date.now()&&a.deadline<=g.until;
 async function getGrants(){return (await chrome.storage.session.get("grants")).grants||[];}
 async function save(gs){await chrome.storage.session.set({grants:gs});if(gs.length)await chrome.alarms.create(ALARM,{delayInMinutes:0.5,periodInMinutes:0.5});else await chrome.alarms.clear(ALARM);}
 async function badge(tabId,text,title){try{await chrome.action.setBadgeText({tabId,text});await chrome.action.setTitle({tabId,title});}catch(_){}}
@@ -15,6 +16,8 @@ async function rpc(path,body){
  if(!res.ok)throw Error("BROKER_REJECTED");
  return res.json();
 }
+// Advisory only: never claim READY based on a diagnostic.
+async function observe(route,reason){try{await rpc("/observe",{route,reason});}catch(_){}}
 function tabMatches(t,g){return t?.id===g.tabId&&t.url===g.route&&!t.discarded&&!t.pendingUrl&&t.status==="complete";}
 async function inject(g,phase,prompt="",deadline=g.until){
  const target=g.doc?{tabId:g.tabId,documentIds:[g.doc]}:{tabId:g.tabId,frameIds:[0]};
@@ -69,19 +72,21 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
   try{target=(await rpc("/target",{})).route;}catch(_){return;}
   if(typeof target!=="string"||!ROUTE.test(target))return;
   const selected=selectedGrant(gs,target);
-  if(!selected)return;
+  if(!selected){await observe(target,"NO_GRANTED_TARGET");return;}
   for(const g of [selected]){
    const revoke=async reason=>{gs=gs.filter(x=>x.binding!==g.binding);await chrome.storage.session.set({grants:gs});await badge(g.tabId,"STOP",reason);};
-   if(!validGrant(g)){await revoke("Grant expired");continue;}
+   if(!validGrant(g)){await revoke("Grant expired");await observe(target,"TARGET_UNAVAILABLE");continue;}
    let t;
-   try{t=await chrome.tabs.get(g.tabId);if(!tabMatches(t,g)){await revoke("Target changed or permission lost");continue;}}
-   catch(_){await revoke("Target unavailable");continue;}
-   if(t.active&&(await chrome.windows.get(t.windowId)).focused)continue;
-   try{const p=await inject(g,"background");if(p.result?.status!=="ARMABLE"){await badge(g.tabId,"WAIT",p.result?.reason||"Preflight unavailable");continue;}}
-   catch(_){await revoke("Document changed or injection unavailable");continue;}
+   try{
+    t=await chrome.tabs.get(g.tabId);
+    if(!tabMatches(t,g)){await revoke("Target changed or permission lost");await observe(target,"TARGET_UNAVAILABLE");continue;}
+    if(t.active&&(await chrome.windows.get(t.windowId)).focused){await observe(target,"TARGET_FOREGROUND");continue;}
+   }catch(_){await revoke("Target unavailable");await observe(target,"TARGET_UNAVAILABLE");continue;}
+   try{const p=await inject(g,"background");if(p.result?.status!=="ARMABLE"){await badge(g.tabId,"WAIT",p.result?.reason||"Preflight unavailable");await observe(target,"PREFLIGHT_BLOCKED");continue;}}
+   catch(_){await revoke("Document changed or injection unavailable");await observe(target,"DOCUMENT_CHANGED");continue;}
    let a;
    try{a=(await rpc("/poll",{binding:g.binding,route:g.route})).request;}
-   catch(_){await badge(g.tabId,"ARM","Grant retained; local broker absent or not accepting this route");continue;}
+   catch(_){await badge(g.tabId,"ARM","Grant retained; local broker absent or not accepting this route");await observe(target,"POLL_REJECTED");continue;}
    if(!a){await badge(g.tabId,"ARM","Granted; no authorized command");continue;}
    const req={binding:g.binding,request_id:a.request_id};
    let result={status:"NOT_SENT",reason:"REQUEST_REJECTED",compositionAttempted:false,sendInvoked:false,background:null}, attempted=false;
@@ -108,7 +113,15 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
      }
     }
    }catch(_){if(attempted)result={status:"UNCERTAIN",reason:"ACTION_RESULT_UNVERIFIED",compositionAttempted:null,sendInvoked:null,background:null};}
-   try{await rpc("/result",{...req,result});}catch(_){}
+   let acknowledged=false;
+   try{acknowledged=(await rpc("/result",{...req,result})).accepted===true;}catch(_){}
+   // An ambiguous result acknowledgement is a reconciliation boundary, even
+   // if the local click returned. Never retain the grant for another effect.
+   if(!acknowledged){
+    await revoke("Result acknowledgement unavailable; reconcile before granting again");
+    await observe(target,"RESULT_UNACKNOWLEDGED");
+    continue;
+   }
    await badge(g.tabId,result.status==="INPUT_ACTION_CONFIRMED"?"DONE":"STOP",result.reason);
    // No automatic reissue. A fresh event must pass an independent Queue claim.
    // Uncertain drafts/actions revoke the grant; never clear a draft automatically.

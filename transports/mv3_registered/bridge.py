@@ -16,6 +16,10 @@ BINDING=re.compile(r"[a-f0-9]{32}")
 TOKEN=re.compile(r"[A-Za-z0-9_-]{32,100}")
 ENDPOINT=re.compile(r"http://127\.0\.0\.1:([0-9]{4,5})")
 MAX_PROMPT=8192
+# Advisory observations never constitute authorization or actual readiness.
+OBSERVATIONS=frozenset({"NO_GRANTED_TARGET","TARGET_FOREGROUND","TARGET_UNAVAILABLE",
+    "DOCUMENT_CHANGED","PREFLIGHT_BLOCKED","POLL_REJECTED","BINDING_OBSERVED",
+    "REQUEST_REJECTED","QUEUE_AUTHORIZATION_DENIED","RESULT_UNACKNOWLEDGED"})
 
 def provision(source, directory):
     """Create once; never modify browser settings or overwrite an installation."""
@@ -67,6 +71,7 @@ class RegisteredSession:
         self.timeout=timeout;self.binding=None;self.collision=False;self.used=False
         self.command=None;self.authorize=None;self.deadline=0
         self.taken=False;self.authorize_called=False;self.allowed=False;self.result=None;self.closed=False
+        self._contacts=0;self._polls=0;self._observation="NO_BROKER_CONTACT";self._stage="WAIT_BINDING"
         owner=self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*a):pass
@@ -100,17 +105,26 @@ class RegisteredSession:
             now=time.monotonic()
             if path=="/target":
                 if d!={}:raise ValueError()
+                self._contacts+=1
+                if self._observation=="NO_BROKER_CONTACT":self._observation="CONTACT_WITHOUT_BINDING"
                 return {"route":self.route if not self.collision and not self.taken and self._route_ok() else None}
+            if path=="/observe":
+                if set(d)!={"route","reason"} or d["route"]!=self.route or not isinstance(d["reason"],str) or d["reason"] not in OBSERVATIONS:raise ValueError()
+                self._observation=d["reason"]
+                return {"accepted":True}
             if path=="/poll":
                 if set(d)!={"binding","route"} or not isinstance(d["binding"],str) or not BINDING.fullmatch(d["binding"]) or d["route"]!=self.route or not self._route_ok():raise ValueError()
-                if self.binding is None:self.binding=Binding(d["binding"],now+75)
+                self._polls+=1;self._observation="BINDING_OBSERVED"
+                if self.binding is None:
+                    self.binding=Binding(d["binding"],now+75)
+                    self._stage="BINDING_OBSERVED"
                 elif self.binding.binding!=d["binding"]:
-                    self.collision=True;self.cv.notify_all();return {"request":None}
+                    self.collision=True;self._stage="BINDING_COLLISION";self.cv.notify_all();return {"request":None}
                 # Refresh observation before command; never extend an existing Queue arm.
                 self.cv.notify_all()
                 if self.command is None or self.collision or self.taken or now>=self.deadline:return {"request":None}
                 if now>=self.binding.expires_at:return {"request":None}
-                self.taken=True
+                self.taken=True;self._stage="COMMAND_TAKEN"
                 return {"request":{**self.command,"deadline":int((time.time()+min(25,self.deadline-now))*1000)}}
             if path not in ("/authorize","/result") or not self.taken or self.command is None:raise ValueError()
             fields={"binding","request_id"}|({"result"} if path=="/result" else set())
@@ -121,10 +135,19 @@ class RegisteredSession:
                 if not self.collision and now<self.deadline and now<self.binding.expires_at and self._route_ok():
                     try:self.allowed=self.authorize() is True
                     except Exception:self.allowed=False
+                self._stage="AUTHORIZATION_GRANTED" if self.allowed else "AUTHORIZATION_DENIED"
                 return {"allowed":self.allowed}
             v=d["result"]
             if self.result is not None or not _safe_result(v) or v["status"]=="INPUT_ACTION_CONFIRMED" and not self.allowed:raise ValueError()
-            self.result=v;self.cv.notify_all();return {"accepted":True}
+            self.result=v;self._stage="RESULT_RECEIVED";self.cv.notify_all();return {"accepted":True}
+
+    def diagnostics(self):
+        """Bounded, redacted broker observations; no URL, prompt, binding or credentials."""
+        with self.cv:
+            return {"stage":self._stage,"observation":self._observation,
+                    "contacts":self._contacts,"polls":self._polls,
+                    "taken":self.taken,"authorization_called":self.authorize_called,
+                    "result_received":self.result is not None}
 
     def wait_for_binding(self, timeout=60):
         if not 0<timeout<=95:raise ValueError("INVALID_BINDING_TIMEOUT")
@@ -146,6 +169,7 @@ class RegisteredSession:
                 or not isinstance(cmd.prompt,str) or not 0<len(cmd.prompt.encode("utf-8"))<=MAX_PROMPT
                 or any(ord(c)<32 and c not in "\n\t" or ord(c)==127 for c in cmd.prompt) or not callable(authorize)):
                 return {"taken":False,"result":None,"status":"NOT_SENT"}
+            self._stage="COMMAND_READY"
             self.deadline=min(time.monotonic()+self.timeout,self.binding.expires_at)
             self.authorize=authorize
             self.command={"binding":cmd.binding,"route":self.route,"request_id":secrets.token_hex(16),
@@ -155,6 +179,7 @@ class RegisteredSession:
             while self.result is None and not self.closed and not self.collision and time.monotonic()<self.deadline:
                 self.cv.wait(max(0,self.deadline-time.monotonic()))
             if self.result is not None and not self.collision:return {"taken":self.taken,"result":self.result,"status":self.result["status"]}
+            self._stage="RESULT_TIMEOUT" if self.taken else "TAKE_TIMEOUT"
             return {"taken":self.taken,"result":None,"status":"UNCERTAIN" if self.taken else "NOT_SENT"}
 
     def close(self):
