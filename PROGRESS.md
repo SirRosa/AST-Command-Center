@@ -56,3 +56,15 @@ GitHub/CI GRANTED; CC-A2 wyłącznie izolowana lekka diagnostyka/fixture i read-
 ## 2026-12-01 — odbiór CC-D
 
 ACCEPTED_OFFLINE_SCOPED: branch head 4354e842217cc90ec7aa77212b2e273233bc9d32; [raport](https://github.com/SirRosa/AST-Command-Center/blob/4354e842217cc90ec7aa77212b2e273233bc9d32/tasks/CC-D-Delivery.md). Niezależnie sprawdzono diff od 0ca9fb5: tylko agent_monitor.py, test_agent_monitor.py i raport. CI 46609249192, logi jobów 142509918262/142509917641: Linux 55/55, Windows 56/56, monitor po 25/25, smoke MANUAL_ONLY; checkout 8cffb2c3dbb9d0476a3baf0c29f1099d31386173. Późniejszy diff wyłącznie usunięcie tymczasowego workflow i raport. Linux pomija jeden bazowy test Windows WAV, nie ukrywa błędu monitora. Odczyt kodu: trzy świeże obserwacje, kontrola lease/pauzy/mapowania, jednorazowa autoryzacja, niepewność bez retry. Raport ma drobną nieścisłość sygnatury (fixture=True), rzeczywisty kod domyślnie fixture=False. Tryb live NOT_RUN i niedostępny w dostarczonym monitorze. Granica pauza/efekt zewnętrzny, adapter CC-A2 i priorytet/inwalidacja resume CC-C pozostają do integracji; nie uznawać gotowości UI na podstawie fixture. Właściciel integracji: Dyrygent. Brak kolejnego przydziału CC-D do czasu konkretnej potrzeby; nie scalano jeszcze kodu, nie powtarzano testów, nie używano lokalnych slotów. Następny krok: odbiór CC-A2/CC-C, import przypiętych delt, wspólne CI i odrębny odbiór rzeczywisty.
+
+## 2026-12-01 — CC-DEC-002, dalsze trzy przydziały
+
+[Decyzja](tasks/CC-DEC-002.md), commit f91bfacc402b45f5d17d4db1a395f4c6d585881b. Windows jest platformą docelową i jedynym obowiązkowym środowiskiem odbioru; nie uruchamiać Linux bez konkretnego uzasadnienia. Zachować historyczne wyniki, bez poprawiania Windows-only WAV pod Linux. Użytkownik potwierdził, że wszyscy trzej wykonawcy oczekują instrukcji.
+
+| ID | Odbiór dotychczasowy | Nowy przydział |
+|---|---|---|
+| CC-A2 | ACCEPTED_FIXTURE_SCOPED — 64c571940e4ad8c552342c64afb7ef5a3705c0b4; 12+8 PASS wg raportu, ref/diff/kod sprawdzone | PORT_AND_READINESS START_AUTHORIZED_SCOPED |
+| CC-C | send ACCEPTED_OFFLINE_SCOPED, resume registration ACCEPTED_SCOPED — 3cb0c60f62360b508886d8b8aea1148927e13b2c; CI 46609528522 Windows 61/61, Linux 60/61; nowe 23/23, logi sprawdzone | RESUME_PROMOTION START_AUTHORIZED_OFFLINE |
+| CC-D | ACCEPTED_OFFLINE_SCOPED — 4354e842217cc90ec7aa77212b2e273233bc9d32 | ADAPTER_INTEGRATION START_AUTHORIZED_OFFLINE |
+
+Dyrygent zatwierdza kontrakt lokalnej promocji resume i cienki bridge adaptera; rzeczywisty transport/gotowość nadal NOT_RUN. Port produkcyjny nie istnieje. Historyczny NOT_SENT UNKNOWN, brak podstaw do powtórzenia diagnozy. Domyślnie MANUAL_ONLY. Wszystkie przydziały równoległe; instrukcje w decyzji, bez tworzenia nowych gałęzi. Nie uruchomiono lokalnych testów/procesów, nie zmieniono PWG. Kolejny krok: odbiór tych trzech dostaw i integracja na Windows, następnie decyzja o izolowanym rzeczywistym PoC na podstawie dowodów.
