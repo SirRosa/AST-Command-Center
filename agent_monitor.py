@@ -49,6 +49,20 @@ class Adapter(Protocol):
         ...
 
 
+class ResumeHooks(Protocol):
+    """Injected trusted CC-C policy, not a second queue or dispatcher.
+
+    Implementations own transaction-level validation and must reject stale
+    observations, priority conflicts, expiry, cancellation and generation
+    drift. No external effects. Normal events still use the existing Queue.
+    """
+    def promote(self, queue: Queue, observation: Observation) -> None: ...
+    def claim(self, queue: Queue, observation: Observation, event_id: str,
+              max_deliveries: int | None) -> dict | None: ...
+    def authorize(self, queue: Queue, claim: dict,
+                  observation: Observation) -> bool: ...
+
+
 @dataclass(frozen=True)
 class Tick:
     status: str
@@ -63,7 +77,8 @@ class Monitor:
     """
     def __init__(self, queue: Queue, adapter: Adapter | None = None, *,
                  fixture: bool = False, max_age: float = 5.0,
-                 max_deliveries: int | None = None, clock=time.monotonic):
+                 max_deliveries: int | None = None, clock=time.monotonic,
+                 resume_hooks: ResumeHooks | None = None):
         if not math.isfinite(max_age) or max_age <= 0:
             raise ValueError("invalid observation age")
         if max_deliveries is not None and (type(max_deliveries) is not int or max_deliveries <= 0):
@@ -74,6 +89,7 @@ class Monitor:
         self.max_age = max_age
         self.max_deliveries = max_deliveries
         self.clock = clock
+        self.resume_hooks = resume_hooks
 
     def _ready(self, obs, target, started):
         now = self.clock()
@@ -119,6 +135,28 @@ class Monitor:
                     seen.add(target)
                     candidates.append((row["id"], target))
             return candidates
+
+    def _promote_ready(self):
+        # A resume intent may exist without a queued event. Only query idle,
+        # unpaused fixture targets; CC-C decides if there is an intent.
+        if self.resume_hooks is None:
+            return
+        with self.queue.db() as c:
+            if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0] != "0":
+                return
+            if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone():
+                return
+            rows = c.execute("""SELECT project,id,url FROM agents a
+                WHERE state='IDLE' AND correlation IS NULL
+                AND url LIKE 'http://127.0.0.1:%/fixture/%'
+                AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=a.project)
+                ORDER BY project,id""").fetchall()
+        for row in rows:
+            target = Target(row["project"], row["id"], row["url"])
+            obs, started = self._observe(target)
+            if obs is not None and self._ready(obs, target, started):
+                # Promotion must atomically recheck pause, route and freshness.
+                self.resume_hooks.promote(self.queue, obs)
 
     def _lease_valid(self, claim, target):
         with self.queue.db() as c:
@@ -175,8 +213,17 @@ class Monitor:
                 return False
             # A fresh probe at the effect boundary, not a cached READY.
             final, final_started = self._observe(target)
-            authorized = (final is not None and final.generation == second.generation
-                          and self._lease_valid(claim, target)
+            if (final is None or final.generation != second.generation
+                    or not self._lease_valid(claim, target)
+                    or not self._ready(final, target, final_started)):
+                return False
+            if self.resume_hooks is not None:
+                try:
+                    if self.resume_hooks.authorize(self.queue, dict(claim), final) is not True:
+                        return False
+                except Exception:
+                    return False
+            authorized = (self._lease_valid(claim, target)
                           and self._ready(final, target, final_started))
             return authorized
 
@@ -199,6 +246,10 @@ class Monitor:
     def tick(self):
         if not self.fixture or self.adapter is None:
             return Tick("MANUAL_ONLY")
+        try:
+            self._promote_ready()
+        except Exception:
+            return Tick("RESUME_POLICY_ERROR")
         candidates = self._candidates()
         if candidates is None:
             return Tick("PAUSED")
@@ -206,10 +257,22 @@ class Monitor:
             first, started = self._observe(target)
             if first is None or not self._ready(first, target, started):
                 continue
-            claim = self.queue.claim(fixture=True, available={target.url},
-                                     max_deliveries=self.max_deliveries, event_id=event_id)
+            if self.resume_hooks is None:
+                claim = self.queue.claim(fixture=True, available={target.url},
+                                         max_deliveries=self.max_deliveries, event_id=event_id)
+            else:
+                try:
+                    claim = self.resume_hooks.claim(self.queue, first, event_id,
+                                                    self.max_deliveries)
+                except Exception:
+                    # Claim may have committed; never attempt another dispatch.
+                    return Tick("RECONCILE_REQUIRED", event_id)
             if claim is None:
                 continue
+            if (not isinstance(claim, dict) or claim.get("event_id") != event_id
+                    or claim.get("project") != target.project or claim.get("url") != target.url
+                    or not isinstance(claim.get("lease"), str) or not claim["lease"]):
+                return Tick("RECONCILE_REQUIRED", event_id)
             return self._dispatch(claim, target, first)
         return Tick("WAITING")
 
@@ -221,7 +284,7 @@ class Monitor:
             return Tick("MANUAL_ONLY")
         while not stop.is_set():
             result = self.tick()
-            if result.status == "RECONCILE_REQUIRED":
+            if result.status in ("RECONCILE_REQUIRED", "RESUME_POLICY_ERROR"):
                 return result
             stop.wait(interval)
         return Tick("STOPPED")
