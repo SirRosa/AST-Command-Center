@@ -1,0 +1,41 @@
+name: CC-D DEC-002 Windows fixture integration
+on:
+  push:
+    branches: [work/cc-d-monitor]
+    paths:
+      - agent_monitor.py
+      - cc_monitor_adapter.py
+      - test_agent_monitor.py
+      - test_monitor_bridge.py
+      - .github/workflows/cc-d-integration.yml
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 64c571940e4ad8c552342c64afb7ef5a3705c0b4
+          path: a2-pin
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify pinned dependency
+        shell: pwsh
+        run: |
+          $actual = git -C a2-pin rev-parse HEAD
+          Write-Host "A2_PIN=$actual"
+          if ($actual -ne "64c571940e4ad8c552342c64afb7ef5a3705c0b4") { throw "Wrong A2 pin" }
+      - name: Monitor and bridge regression
+        shell: pwsh
+        run: |
+          $env:CC_D_A2_PIN_DIR = (Resolve-Path a2-pin).Path
+          python -B -m unittest -v test_agent_monitor test_monitor_bridge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B agent_monitor.py
