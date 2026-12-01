@@ -62,3 +62,17 @@ Odczytaj rzeczywisty wynik i kod wyjścia. Nie odczytuj pliku credential, nie wy
 ```
 
 User tells CC-C when C completed (or forwards the result). CC-C independently checks the exact queue event and safe receipt, revokes C access, then requests explicit operator readiness before a manual claim/relay. Worker credential issued only when required. Real manual task receipt confirmation is required before W executes the synthetic assignment and reports; no inferred SENT from GitHub event or links. Actual manual delivery/ACK/release NOT_RUN; automatic transport NOT_RUN; readiness UNKNOWN_BLOCKED. Prior admission-only result remains distinct from this actual C actor test.
+
+
+## P01 actual coordinator admission — WAIT_W_MANUAL_READY
+
+Operator returned C's completion report. Independently fetched original ReMCP session 20516, exit 0, runtime 1476 ms, actual script PID 28176, CLI exit 0, ACCEPTED, p01-task QUEUED, exact source pin dfddbcf3d0b5219bc009e81c56a0a05e3d7b8a9b. No resend. Preflight session 22084 exit 0: exact marker, clean code pin, safe local receipt matches, both C process IDs absent, no relevant conflicting process observed.
+
+Helper tests/cc-c-pilot/verify_c.py pinned at 5a839901020a989dda30417d38ca472ac479702c (blob d6ec29140bfaf7a3f8dc3ea69dd43abfd6d70ab0); local blob checked. Actual verification session 9844 exit 0: independently checked source ref and exact Git event body against SQLite, sole event QUEUED, no claim or lease, both registered agents IDLE, no release or resource lock, exactly one ingest:QUEUED log entry and queue still paused. Revoked C via empty policy, removed credential, verified zero grants and zero remaining credentials. Updated isolated state WAIT_W_MANUAL_READY. No listener or process remains. No real chat access. Prior grant expiry is superseded by immediate revocation.
+
+Safe actual output:
+```json
+{"result":"C_ADMISSION_VERIFIED","event_id":"p01-task","queue_state":"QUEUED","source_pin":"dfddbcf3d0b5219bc009e81c56a0a05e3d7b8a9b","receipt_pid":28176,"c_revoked":true,"active_grants":0,"credentials_remaining":0,"paused":true,"manual_receipt":"NOT_RUN","phase":"WAIT_W_MANUAL_READY"}
+```
+
+Actual C scoped CLI submission PASS; not a delivery. Operator must explicitly confirm W is currently ready for the single task before manual claim, then relay the exact approved message and explicitly confirm receipt. Queue IDLE is not actual ChatGPT readiness. No fabricated SENT. Keep local isolated state owned by CC-C, no active grants/listener/process; cleanup still pending full pilot. DESKTOP/UE/HEAVY_IO UNUSED. Manual receipt/release NOT_RUN, actual auto transport NOT_RUN, actual readiness UNKNOWN_BLOCKED. 
