@@ -13,8 +13,8 @@ const B="https://chatgpt.com/c/00000000-0000-0000-0000-000000000002";
 const C="https://chatgpt.com/c/00000000-0000-0000-0000-000000000003";
 const config=[{id:"A",route:A},{id:"B",route:B}];
 function tab(id,url,active=false,windowId=9,over={}){return {id,url,active,windowId,status:"complete",discarded:false,...over};}
-function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=config,prior,deny=false,reply=null,configOverride=null}={}){
- const state={allowed,tabs,queries:[],requests:0,badges:[],titles:[],snapshot:prior,rpc:[],alarm:null,now:1700000000000};
+function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=config,prior,deny=false,reply=null,configOverride=null,temporary=false}={}){
+ const state={allowed,tabs,queries:[],requests:0,badges:[],titles:[],snapshot:prior,rpc:[],alarm:null,now:1700000000000,temporaryCalls:0};
  const events={};
  const event=n=>({addListener:f=>events[n]=f});
  const chrome={
@@ -26,8 +26,9 @@ function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=confi
   runtime:{onInstalled:event("installed"),onStartup:event("startup")}
  };
  // No browser/network mutation APIs supplied; attempting to call one fails.
+ const temporaryCycle=temporary?async()=>{state.temporaryCalls++;return "TEMP_FIXTURE";}:undefined;
  const CFG=configOverride||{endpoint:"http://127.0.0.1:12345",token:"t".repeat(32)};
- vm.runInNewContext(worker,{chrome,CC_PASSIVE_ROUTES:routes,CFG,importScripts:()=>{},console,crypto:webcrypto,TextEncoder,AbortSignal,Date:{now:()=>state.now},fetch:async(url,init)=>{
+ vm.runInNewContext(worker,{chrome,CC_PASSIVE_ROUTES:routes,CFG,temporaryCycle,importScripts:()=>{},console,crypto:webcrypto,TextEncoder,AbortSignal,Date:{now:()=>state.now},fetch:async(url,init)=>{
   assert.equal(url,"http://127.0.0.1:12345/passive-view");
   assert.equal(init.redirect,"error");assert.equal(init.method,"POST");
   const body=JSON.parse(init.body);state.rpc.push(body);
@@ -131,4 +132,11 @@ test("offline broker does not retry within a tick",async()=>{
  await e.activated();assert.equal(s.rpc.length,1);
  await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,2);
  s.allowed=false;await e.revoked();await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,2);assert.equal(s.alarm,null);
+});
+
+test("temporary pilot receives local alarm even when both registered tabs absent",async()=>{
+ const {state:s,events:e}=setup({tabs:[],temporary:true});
+ await e.installed();assert.equal(s.alarm.periodInMinutes,1);assert.equal(s.temporaryCalls,1);assert.deepEqual(statuses(s),{A:"MISSING",B:"MISSING"});
+ await e.alarm({name:"cc-passive-local-view"});assert.equal(s.temporaryCalls,2);
+ s.allowed=false;await e.revoked();await e.alarm({name:"cc-passive-local-view"});assert.equal(s.temporaryCalls,2);assert.equal(s.alarm,null);
 });
