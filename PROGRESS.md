@@ -189,3 +189,17 @@ CC-C ISOLATED_REMCP_SMOKE ACCEPTED_RUNTIME_SCOPED_FIXTURE 337d49536c9fab2163c97c
 | CC-C | work/cc-c-manual-pilot | MANUAL_SCOPED_PILOT START_AUTHORIZED_CONDITIONAL |
 
 D/A2 baseline 6310dfdf17e83c506d9c69a2c8f1abcd8658746e, separate branches and ownership; D tests/workflow only, coordinate defects before edits to A2 scope. C baseline 95027a87411987c09004650536a99d02297dc97c independent of managed ingress, novel actual GitHub scoped admission and operator-assisted task/report roundtrip, no automatic UI access. C isolated slot conditional only own disposable pilot, no DESKTOP/UE/HEAVY_IO/PWG/production; user manually relays test messages if needed, no unattended listener awaiting user. D/A2 all local slots denied. No local operations by conductor. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED; auto transport/real handoff/calibration NOT_RUN. Next: D integration acceptance and main merge, A2 next-slice review, C actual pilot or precise operator action checkpoint.
+
+## 2026-12-01 — CC-2 DEC-010
+
+DEC-009 accepted. D FINAL_DEC008_VERIFY ACCEPTED_SCOPED ed80b9bef977c037a2feee0985c803b023e44daf: actual CI 46637767039/job 142608689401, tested b2fcc176f70f794e0e877fcee3b2368c5172c3c9, 314/314 + HTTP/worker PASS. Final delta report only; initial test-only bridge startup fix, no production or send retry. PR #19 -> main c686e3d926f36b8f0d1ec122c01bd1c28bef0b47; conductor docs and user dashboard reference preserved. C MANUAL_SCOPED_PILOT ACCEPTED_RUNTIME_SCOPED_MANUAL 9352a9bddc79e56fe760cf2c171f947b67e59480: verified report pin 466b9f74464adfc362afe89ca94a947178146c77, event/source head 6f878222787cf00402989144f5cdec342fd304e1, 41 correct and exact release correlation. Executor recorded real ReMCP C/W sessions 20516/22448 exit 0, independent verification, two operator-attested manual receipts, W release, C ACK with no second release (C core WORKING before teardown), cleanup and released slot. Conductor reviewed evidence, no host rerun. PR #20 -> main 58ec695f56448d7d133e42dfbfbbb1d2fe62cce7, report and ten pilot-only helpers; no production edits. A2 GENERATION_TURN_BINDING ACCEPTED_OFFLINE_SCOPED 818418c3828990b5032302b4bec49acfbf192ab1: actual CI 46637324978/job 142607150088, tested a0d3c9a69a0af623d8fd0857be4d03554554cf9c, 14/14 PASS, post-test report/workflow removal only. PR #21 -> integration/cc-dec-009 8f8dda2aba9558644bc7d338d047e9d49a9b54e6; six expected files, pending combined CI and main merge. Fixture turn binding only, no real managed dispatch/resume/cutover.
+
+[DEC-010](tasks/CC-DEC-010.md), decision commit 019cb86f0953474b19516adbbeca68e809852bad.
+
+| ID | Branch | Assignment |
+|---|---|---|
+| CC-D | integration/cc-dec-009 | FINAL_DEC009_VERIFY START_AUTHORIZED_OFFLINE |
+| CC-A2 | work/cc-a2-generation-cutover | GENERATION_CUTOVER START_AUTHORIZED_OFFLINE |
+| CC-C | work/cc-c-operator-workflow | OPERATOR_WORKFLOW_BASE START_AUTHORIZED_OFFLINE |
+
+D/A2 baseline 8f8dda2aba9558644bc7d338d047e9d49a9b54e6, C baseline 58ec695f56448d7d133e42dfbfbbb1d2fe62cce7. Separate ownership/branches. C reduces operator burden via reusable scoped CLI workflow, not another pilot or bonus dashboard. All local slots DENIED, GitHub/CI GRANTED, no PWG or local operations by conductor. No automatic readiness, auto transport NOT_RUN, real calibration/handoff NOT_RUN; MANUAL_ONLY. User dashboard bonus preserved, not MVP gate. Next accept D/A2/C, assess minimal safe assisted deployment and concrete transport blocker.
