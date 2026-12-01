@@ -26,10 +26,10 @@ let tab={id:17,url,active:true,status:"complete",discarded:false},replies;
 const cx={console,chrome:api,importScripts:()=>{},setTimeout,clearTimeout,performance,Date,HTMLTextAreaElement:Textarea};
 vm.createContext(cx);vm.runInContext(source("probe.js"),cx);vm.runInContext(source("worker.js"),cx);
 const invoke=(fn,...args)=>vm.runInContext(fn,cx)(...args);
-function probe({expected=url,location=url,state="complete",stop=[],editor=[control()],send=[control()],hidden=false,deadline=Date.now()+60000}={}){
+function probe({expected=url,location=url,state="complete",stop=[],editor=[control()],semantic=[],send=[control()],hidden=false,deadline=Date.now()+60000}={}){
  cx.location={href:location};
  cx.document={readyState:state,hidden,hasFocus:()=>!hidden,
-   querySelectorAll:s=>s.includes("stop-button")?stop:s.includes("prompt-textarea")?editor:send,
+   querySelectorAll:s=>s.includes("stop-button")?stop:s==="#prompt-textarea"?editor:s.includes("composer-input")?semantic:send,
    get body(){throw Error("body read denied");}};
  cx.getComputedStyle=()=>({visibility:"visible"});
  return invoke("inspectControls",expected,deadline);
@@ -43,6 +43,13 @@ test("manifest: activeTab only, no broad host, content scripts, debugger, or tab
 });
 test("idle-like controls are UNKNOWN; no contents or draft read",()=>{
  const x=probe();assert.equal(x.state,"UNKNOWN");assert.equal(x.metadata.editorEditable,true);
+});
+test("editor selector fallback, deduplication and ambiguity remain UNKNOWN",()=>{
+ const e=control(), f=control();
+ for(const [editor,semantic,n] of [[[],[e],1],[[e],[e],1],[[e],[f],2],[[control({hidden:true})],[],0]]){
+  const x=probe({editor,semantic});assert.equal(x.metadata.editorCount,n);
+  assert.equal(x.metadata.editorEditable,n===1);assert.equal(x.state,"UNKNOWN");
+ }
 });
 test("one visible stop is only a negative candidate",()=>{
  const x=probe({stop:[control()]});assert.equal(x.state,"BUSY_CANDIDATE");
@@ -78,8 +85,8 @@ test("inactive selected tab remains same document; hidden is measured separately
  assert.equal(injection[0].target.documentIds[0],"opaque-document");
 });
 test("changed URL/discard/loading denied before injection",async()=>{
- for(const patch of [{url:url+"x"},{discarded:true},{status:"loading"},{pendingUrl:url+"x"}]){
-  reset();Object.assign(tab,patch);assert.equal((await invoke("observe",fresh(),api)).reason,"TARGET_CHANGED");assert.equal(injection.length,0);
+ for(const [patch,reason] of [[{url:undefined},"TAB_URL_UNAVAILABLE"],[{url:url+"x"},"TAB_URL_CHANGED"],[{discarded:true},"TAB_DISCARDED"],[{status:"loading"},"TAB_NOT_COMPLETE"],[{pendingUrl:url+"x"},"TAB_NAVIGATING"],[{id:18},"TAB_ID_CHANGED"]]){
+  reset();Object.assign(tab,patch);assert.equal((await invoke("observe",fresh(),api)).reason,reason);assert.equal(injection.length,0);
  }
 });
 test("document replacement or frame ambiguity denied",async()=>{
@@ -91,7 +98,7 @@ test("permission loss and route change after injection fail closed",async()=>{
  reset();const denied={...api,scripting:{executeScript:async()=>{throw Error("denied")}}};
  assert.equal((await invoke("observe",fresh(),denied)).reason,"INJECTION_UNAVAILABLE");
  reset();const move={...api,scripting:{executeScript:async()=>{tab.url=url+"x";return replies;}}};
- assert.equal((await invoke("observe",fresh(),move)).reason,"TARGET_CHANGED");
+ assert.equal((await invoke("observe",fresh(),move)).reason,"TAB_URL_CHANGED");
 });
 test("closed measurement prevents injection",async()=>{
  reset();const ctx=fresh();ctx.closed=true;

@@ -3,9 +3,9 @@
 importScripts("probe.js");
 const CHAT=/^https:\/\/chatgpt\.com\/c\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const BOOLS=["hidden","focused","stopEnabled","editorEditable","sendEnabled"];
-const COUNTS=["stopCount","editorCount","sendCount"];
+const COUNTS=["stopCount","editorCount","sendCount","primaryEditorCount","semanticEditorCount"];
 const MAX_SAMPLES=60, PERIOD_MS=1000, MAX_MS=60000;
-const terminal=new Set(["URL_MISMATCH","PAGE_NOT_READY","TARGET_UNAVAILABLE","TARGET_CHANGED","DOCUMENT_CHANGED","INJECTION_UNAVAILABLE","MALFORMED_RESULT","MEASUREMENT_EXPIRED","SAMPLE_TIMEOUT"]);
+const terminal=new Set(["URL_MISMATCH","PAGE_NOT_READY","TARGET_UNAVAILABLE","TARGET_CHANGED","TAB_ID_CHANGED","TAB_URL_UNAVAILABLE","TAB_URL_CHANGED","TAB_DISCARDED","TAB_NAVIGATING","TAB_NOT_COMPLETE","DOCUMENT_CHANGED","INJECTION_UNAVAILABLE","MALFORMED_RESULT","MEASUREMENT_EXPIRED","SAMPLE_TIMEOUT"]);
 let current=null;
 function unavailable(reason) {return {state:"UNKNOWN",reason};}
 function sanitize(raw) {
@@ -22,9 +22,14 @@ function sanitize(raw) {
   return {state:m.stopCount===1?"BUSY_CANDIDATE":"UNKNOWN",
     reason:m.stopCount===1?"STOP_VISIBLE":m.stopCount===2?"STOP_AMBIGUOUS":"POSITIVE_READINESS_UNVERIFIED",metadata};
 }
-function readyTab(tab,ctx) {
-  return tab && tab.id===ctx.tabId && tab.url===ctx.url &&
-    !tab.discarded && !tab.pendingUrl && tab.status==="complete";
+function tabProblem(tab,ctx) {
+  if(!tab || tab.id!==ctx.tabId)return "TAB_ID_CHANGED";
+  if(typeof tab.url!=="string" || !tab.url)return "TAB_URL_UNAVAILABLE";
+  if(tab.url!==ctx.url)return "TAB_URL_CHANGED";
+  if(tab.discarded)return "TAB_DISCARDED";
+  if(tab.pendingUrl)return "TAB_NAVIGATING";
+  if(tab.status!=="complete")return "TAB_NOT_COMPLETE";
+  return null;
 }
 const expired=ctx=>ctx.closed || Date.now()>=ctx.deadline;
 async function observe(ctx, api=chrome) {
@@ -32,7 +37,8 @@ async function observe(ctx, api=chrome) {
   let tab;
   try {tab=await api.tabs.get(ctx.tabId);} catch (_) {return unavailable("TARGET_UNAVAILABLE");}
   if(expired(ctx))return unavailable("MEASUREMENT_EXPIRED");
-  if (!readyTab(tab,ctx)) return unavailable("TARGET_CHANGED");
+  const before=tabProblem(tab,ctx);
+  if(before)return unavailable(before);
   let replies;
   try {
     const target=ctx.documentId?{tabId:ctx.tabId,documentIds:[ctx.documentId]}:{tabId:ctx.tabId,frameIds:[0]};
@@ -47,7 +53,8 @@ async function observe(ctx, api=chrome) {
   let after;
   try {after=await api.tabs.get(ctx.tabId);} catch (_) {return unavailable("TARGET_UNAVAILABLE");}
   if(expired(ctx))return unavailable("MEASUREMENT_EXPIRED");
-  if (!readyTab(after,ctx)) return unavailable("TARGET_CHANGED");
+  const problem=tabProblem(after,ctx);
+  if(problem)return unavailable(problem);
   ctx.documentId=reply.documentId; // volatile only
   const value=sanitize(reply.result);
   // tabs.get active is a tab-strip flag, separate from document visibility.
@@ -66,7 +73,7 @@ async function observeBounded(ctx, api=chrome) {
 }
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function makeReport() {
-  return {schema:1,scope:"ONE_OPERATOR_GRANTED_TAB",status:"RUNNING",ready:false,
+  return {schema:2,scope:"ONE_OPERATOR_GRANTED_TAB",status:"RUNNING",ready:false,
     uniqueness:"UNVERIFIED_ACROSS_OTHER_TABS",samples:[]};
 }
 async function save(report) {await chrome.storage.session.set({report});}

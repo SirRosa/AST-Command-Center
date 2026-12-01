@@ -12,12 +12,17 @@ function inspectControls(expectedUrl, deadline) {
   const count=a=>Math.min(a.length,2);
   const enabled=e=>!!e && !e.disabled && e.getAttribute("aria-disabled")!=="true";
   const stop=controls('button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Zatrzymaj"]');
-  const editors=controls('#prompt-textarea');
+  // Match known composer identifiers, plus bounded semantic controls inside a form.
+  // Never query or read draft text, response content or arbitrary element attributes.
+  const primary=[...document.querySelectorAll('#prompt-textarea')];
+  const semantic=[...document.querySelectorAll('[data-testid="composer-input"],[data-testid="prompt-textarea"],form [contenteditable="true"][role="textbox"],form textarea')];
+  const editors=[...new Set([...primary,...semantic])].filter(visible);
   const send=controls('button[data-testid="send-button"],button[aria-label="Send"],button[aria-label="Wyślij"]');
   const editor=editors.length===1?editors[0]:null;
   const metadata={
     hidden:document.hidden,focused:document.hasFocus(),
     stopCount:count(stop),stopEnabled:stop.length===1 && enabled(stop[0]),
+    primaryEditorCount:count(primary),semanticEditorCount:count(semantic),
     editorCount:count(editors),editorEditable:!!editor && enabled(editor) &&
       !editor.readOnly && (editor.isContentEditable || editor instanceof HTMLTextAreaElement),
     sendCount:count(send),sendEnabled:send.length===1 && enabled(send[0])
