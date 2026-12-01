@@ -1,0 +1,14 @@
+# CC-A3 — v0.1.2 live residual draft and P05 plain reference
+
+User confirmed v0.1.2 reload and bind. Actual ReMCP PID 14804 exit 0 runtime 26844ms: 11 structural nodes; exact P04 shape now confirmed nested SPAN with noneditable, aria-hidden empty subtree, SVG -> PATH leaf, empty sibling SPAN. Readback UNSUPPORTED under v0.1.2, not MATCH. No command, poll, claim, authorization, composition or send; server closed. Exact failing predicate not established. Do not equate SVG shape with proven harmless decoration or bypass readback.
+
+## Narrow alternative
+
+Avoid rich-link autoformatting rather than repeatedly guessing its markup. Candidate 28d6e91a2cb29e35e304524fa1bf90790a6b7059: optional plain immutable document reference (repository, full SHA, exact path) in existing Queue renderer. Default URL rendering unchanged for legacy use. Queue.claim and C2's final authorization compare the same queue renderer; changed format after claim is rejected. No new queue schema, registry, permission, or effect guard. C2 base 0baec5e17d864661269e541fc4205131d2960d5d integrated into A3 branch with only exact renderer compatibility and tests. Main untouched. This is a candidate alternative, not proven real browser delivery.
+
+Staged isolated candidate %TEMP%/cc-registered-source-jp9qi6n8/plain_candidate. Original source and prior evidence preserved. PID 16776 exit 1 missing generation_turns in staged copy, not product failure; added exact supporting blob 0126b2dbb0b27aa1da952771bf07ec5dfc580ea2. PID 23216 exit 0 runtime 4344ms: GENERATION_TURNS_PIN_MATCH, 12/12_GIT_BLOBS_MATCH, Queue 16/16, C2 19/19, combined broker 4/4 PASS = 39/39. No production DB use.
+
+## P05 staged, not dispatched
+Runner ae670997ce1ea20fbedf7acf7a6d3552f248604a blob 25b1356cc3fa23779ebd7be71a56321d283bee6f; contract faea28b96da0385e8af36c0eec6ef5b926e2dd14; sender event b6bcf6056f98b89b23ab0df7623853e5654d4a28; R branch pinned at contract. Local event plain_candidate/p05-check-event.json. PID 21272 exit 0 P05_PINNED_PLAIN_EVENT_AND_RUNNER_READY_NO_ATTEMPT, prompt SHA256 6a624592ecbddc5a4b70b20c30d8f4a4aeadf0f057d1ed5f0227868c7c1ed1e0; no durable attempt directory. Existing v0.1.2 install unchanged; no reload needed. P05 is fresh bounded diagnostic, not retry of P02/P03/P04.
+
+Next: operator discards only known P04 residual draft (never sends it or discards unrelated draft), leaves exact conductor tab granted and inactive. No need to toggle a valid grant; if absent regrant. Then run py -3.11 -I -B <plain_candidate>/transports/mv3_registered/run_plain_p05.py sr <plain_candidate>/p05-check-event.json. Require fresh exact background/empty preflight; actual send and recipient proof still unverified. Separate window is a test variant, not proven necessity. No manual relay. All owned processes exited; production unchanged, no PWG mutation. Autonomous self-identification unresolved.
