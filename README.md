@@ -69,7 +69,7 @@ Nazwy robocze (nie istniejące jeszcze interfejsy):
 
 Dotyczy wszystkich agentów Command Center i koordynowanych projektów. Użytkownik może nie widzieć czatu podczas pracy agentów; informacja tekstowa nie wystarcza do przekazania sterowania.
 
-- **DESKTOP_REQUEST:** bezpośrednio przed faktycznym przejęciem myszy, klawiatury, fokusu lub uruchomieniem okna, które przejmie fokus, nadaj po polsku komunikat z ID zadania: „Przejmuję teraz kontrolę nad komputerem. Puść proszę mysz i klawiaturę.” Daj użytkownikowi krótką chwilę na zwolnienie wejścia; sprawdź przydział slotu i właściwy fokus. Nie przejmuj pulpitu podczas przygotowań ani gdy wystarcza praca w tle.
+- **DESKTOP_REQUEST:** bezpośrednio przed faktycznym przejęciem myszy, klawiatury, fokusu lub koniecznym przejęciem fokusu przez okno, nadaj po polsku komunikat z ID zadania: „Przejmuję teraz kontrolę nad komputerem. Puść proszę mysz i klawiaturę.” Daj użytkownikowi krótką chwilę na zwolnienie wejścia; sprawdź przydział slotu i właściwy fokus. Nie przejmuj pulpitu podczas przygotowań ani gdy wystarcza praca w tle. Sam widoczny start okna bez rzeczywistego przejęcia fizycznego inputu/fokusu nie wymaga slotu DESKTOP ani meldunku REQUEST.
 - **DESKTOP_PROGRESS:** przy istotnym zakończeniu testu i przejściu do następnego oraz orientacyjnie co 5 minut dłuższego zajęcia pulpitu: „Zakończyłam test [A]. Przechodzę do testu [B], etap [X/Y]. Nadal potrzebuję dostępu do pulpitu.” Numerację podawaj tylko wtedy, gdy jest znana. Poza slotem dopuszczalne są ważne kamienie milowe, bez alertów dla każdej drobnej operacji.
 - **DESKTOP_RELEASE:** obowiązkowo po rzeczywistym zwolnieniu własnych wejść i slotu, także podczas pracy lub przed przerwą: „Zakończyłam testy wymagające pulpitu. Możesz znowu korzystać z komputera.” Jeśli inny agent nadal posiada slot, powiedz to zamiast ogłaszać pełne zwolnienie. Przed ponownym przejęciem nadaj nowy DESKTOP_REQUEST.
 - **ACTION_REQUIRED / BLOCKED / REPORT_READY:** informuj o rzeczywistej potrzebie decyzji, pomocy, odebrania końcowego raportu lub wznowienia po ograniczeniu technicznym. Zwykły zapis raportu/checkpointu nie jest powodem do wstrzymania pracy. Kontynuuj niezależne działania bez oczekiwania na reakcję.
@@ -80,7 +80,7 @@ Lokalna implementacja rezerwacji i meldunków: [DESKTOP-PROTOCOL.md](DESKTOP-PRO
 
 ## Realizacja — jedno MVP, jeden Dyrygent
 
-Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center, delegując wykonawców w oddzielnych czatach. Zastępuje wcześniejszy model jednego wykonawcy. Nadal realizujemy jedno MVP, bez rozbudowanych faz i zbędnych bramek. Równoległość tylko przy faktycznie niezależnych zakresach.
+Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center, delegując wykonawców w oddzielnych czatach. Zastępuje wcześniejszy model jednego wykonawcy. Nadal realizujemy jedno MVP, bez rozbudowanych faz i zbędnych bramek. Parallel First: domyślnie równoległe niezależne pakiety GitHub/CI, zgodnie z aktualnymi AGENTS.md i CONDUCTORS.md; lokalne sloty odrębnie. Maksymalnie 15 minut na odpowiedź i zweryfikowany checkpoint. Domyślnie praca w tle, raporty zarządcze tylko przy dostawie lub rzeczywistym blokerze.
 
 - [AGENTS.md](AGENTS.md) — wspólne zasady pracy.
 - [CONDUCTORS.md](CONDUCTORS.md) — delegowanie, własność zasobów, weryfikacja i handoff.
