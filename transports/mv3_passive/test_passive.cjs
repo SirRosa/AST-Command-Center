@@ -14,10 +14,11 @@ const C="https://chatgpt.com/c/00000000-0000-0000-0000-000000000003";
 const config=[{id:"A",route:A},{id:"B",route:B}];
 function tab(id,url,active=false,windowId=9,over={}){return {id,url,active,windowId,status:"complete",discarded:false,...over};}
 function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=config,prior,deny=false,reply=null,configOverride=null}={}){
- const state={allowed,tabs,queries:[],requests:0,badges:[],titles:[],snapshot:prior,rpc:[]};
+ const state={allowed,tabs,queries:[],requests:0,badges:[],titles:[],snapshot:prior,rpc:[],alarm:null,now:1700000000000};
  const events={};
  const event=n=>({addListener:f=>events[n]=f});
  const chrome={
+  alarms:{get:async n=>state.alarm,create:async(n,o)=>{state.alarm={name:n,...o};},clear:async()=>{state.alarm=null;},onAlarm:event("alarm")},
   permissions:{contains:async p=>{assert.deepEqual(JSON.parse(JSON.stringify(p)),{origins:["https://chatgpt.com/*"]});return state.allowed;},request:async()=>{state.requests++;if(!deny)state.allowed=true;return state.allowed;},onAdded:event("added"),onRemoved:event("revoked")},
   storage:{session:{get:async()=>({ccPassiveSnapshot:state.snapshot}),set:async o=>{state.snapshot=JSON.parse(JSON.stringify(o.ccPassiveSnapshot));}}},
   tabs:{query:async p=>{assert.ok(Array.isArray(p.url));state.queries.push([...p.url]);return state.tabs;},onCreated:event("created"),onRemoved:event("removed"),onReplaced:event("replaced"),onActivated:event("activated"),onAttached:event("attached"),onDetached:event("detached"),onUpdated:event("updated")},
@@ -26,7 +27,7 @@ function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=confi
  };
  // No browser/network mutation APIs supplied; attempting to call one fails.
  const CFG=configOverride||{endpoint:"http://127.0.0.1:12345",token:"t".repeat(32)};
- vm.runInNewContext(worker,{chrome,CC_PASSIVE_ROUTES:routes,CFG,importScripts:()=>{},console,crypto:webcrypto,TextEncoder,AbortSignal,fetch:async(url,init)=>{
+ vm.runInNewContext(worker,{chrome,CC_PASSIVE_ROUTES:routes,CFG,importScripts:()=>{},console,crypto:webcrypto,TextEncoder,AbortSignal,Date:{now:()=>state.now},fetch:async(url,init)=>{
   assert.equal(url,"http://127.0.0.1:12345/passive-view");
   assert.equal(init.redirect,"error");assert.equal(init.method,"POST");
   const body=JSON.parse(init.body);state.rpc.push(body);
@@ -38,15 +39,15 @@ function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=confi
 }
 const statuses=s=>Object.fromEntries(s.snapshot.agents.map(a=>[a.id,a.status]));
 test("manifest has optional site access, loopback and storage; no injection",()=>{
- assert.equal(manifest.version,"0.1.4");
- assert.deepEqual(manifest.permissions,["storage"]);
+ assert.equal(manifest.version,"0.1.5");
+ assert.deepEqual(manifest.permissions,["storage","alarms"]);
  assert.deepEqual(manifest.optional_host_permissions,["https://chatgpt.com/*"]);
  assert.deepEqual(manifest.host_permissions,["http://127.0.0.1/*"]);assert.equal(manifest.content_scripts,undefined);
  assert.ok(!worker.includes("executeScript"));assert.ok(!worker.includes("tabs.update"));assert.ok(!worker.includes("setInterval"));assert.ok(!worker.includes("/claim"));assert.ok(!worker.includes("/finish"));
 });
 test("same window, inactive B recognized without per-tab clicks",async()=>{
  const {state:s,events:e}=setup();await e.installed();
- assert.deepEqual(s.queries,[[A,B]]);assert.deepEqual(statuses(s),{A:"ACTIVE",B:"BACKGROUND"});
+ assert.deepEqual(s.queries,[[A,B],[A,B]]);assert.deepEqual(statuses(s),{A:"ACTIVE",B:"BACKGROUND"});
  assert.equal(s.snapshot.sameWindow,true);assert.equal(s.requests,0);
  assert.ok(s.badges.some(x=>x.tabId===2&&x.text==="B:BG"));assert.ok(!s.badges.some(x=>x.tabId===3));
  assert.ok(!JSON.stringify(s.snapshot).includes("https://"));
@@ -74,7 +75,7 @@ test("pending navigation and loading remain distinct",async()=>{
  const {state:s,events:e}=setup({tabs:[tab(1,A,true,9,{pendingUrl:C}),tab(2,B,false,9,{status:"loading"})]});await e.installed();assert.deepEqual(statuses(s),{A:"NAVIGATING",B:"LOADING"});
 });
 test("revocation clears known badge and prevents further query",async()=>{
- const {state:s,events:e}=setup();await e.installed();s.allowed=false;await e.revoked();assert.equal(s.queries.length,1);assert.equal(s.snapshot.permission,false);assert.ok(s.badges.some(x=>x.tabId===1&&x.text===""));assert.ok(s.badges.some(x=>x.tabId===2&&x.text===""));
+ const {state:s,events:e}=setup();await e.installed();s.allowed=false;await e.revoked();assert.equal(s.queries.length,2);assert.equal(s.snapshot.permission,false);assert.equal(s.alarm,null);assert.ok(s.badges.some(x=>x.tabId===1&&x.text===""));assert.ok(s.badges.some(x=>x.tabId===2&&x.text===""));
 });
 test("route with query string or other exact URL rejected",async()=>{
  const {state:s,events:e}=setup({tabs:[tab(1,A+"?x=1",true),tab(2,B),tab(3,C)]});await e.installed();assert.deepEqual(statuses(s),{A:"MISSING",B:"BACKGROUND"});
@@ -89,14 +90,15 @@ test("worker restart clears stale badges and irrelevant title changes do nothing
 });
 
 const view=()=>({schema:1,paused:true,project_paused:false,agents:[{id:"A",route_sha256:digest(A),state:"IDLE",queued:1,blocked:0,uncertain:0},{id:"B",route_sha256:digest(B),state:"UNCERTAIN",queued:0,blocked:0,uncertain:1}]});
-test("explicit click samples exact local Queue, no request on ordinary tab events",async()=>{
+test("automatic sample and minute alarm; ordinary tab events cause no traffic",async()=>{
  const {state:s,events:e}=setup({reply:view()});
- await e.installed();assert.equal(s.rpc.length,0);
- await e.click();assert.equal(s.rpc.length,1);assert.deepEqual(s.rpc[0],{schema:1,agents:[{id:"A",route_sha256:digest(A)},{id:"B",route_sha256:digest(B)}]});
+ await e.installed();assert.equal(s.rpc.length,1);assert.equal(s.alarm.periodInMinutes,1);assert.deepEqual(s.rpc[0],{schema:1,agents:[{id:"A",route_sha256:digest(A)},{id:"B",route_sha256:digest(B)}]});
  assert.equal(s.snapshot.queue.paused,true);assert.equal(s.snapshot.queue.agents[1].state,"UNCERTAIN");assert.equal(s.snapshot.queue.agents[0].queued,1);
  assert.ok(!JSON.stringify(s.snapshot).includes(digest(A)));assert.ok(!JSON.stringify(s.snapshot).includes("https://"));
  assert.ok(s.titles.some(x=>x.title.includes("Queue sample PAUSED")&&x.title.includes("B UNCERTAIN")));
- await e.activated();assert.equal(s.rpc.length,1);assert.equal(s.snapshot.queue,undefined);
+ await e.activated();assert.equal(s.rpc.length,1);assert.equal(s.snapshot.queue.paused,true);
+ await e.alarm({name:"unrelated"});assert.equal(s.rpc.length,1);
+ s.now+=60000;await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,2);assert.equal(s.snapshot.queue.sampledAt,s.now);
 });
 test("mismatched Queue route, extra fields or READY are rejected",async()=>{
  for(const bad of [{...view(),extra:"x"},{...view(),agents:[{...view().agents[0],route_sha256:digest(C)},view().agents[1]]},{...view(),agents:[{...view().agents[0],state:"READY"},view().agents[1]]}]){
@@ -106,4 +108,27 @@ test("mismatched Queue route, extra fields or READY are rejected",async()=>{
 test("no Queue request after permission denial or with non-loopback config",async()=>{
  const denied=setup({allowed:false,deny:true,reply:view()});await denied.events.click();assert.equal(denied.state.rpc.length,0);
  const remote=setup({reply:view(),configOverride:{endpoint:"https://example.com",token:"t".repeat(32)}});await remote.events.click();assert.equal(remote.state.rpc.length,0);assert.equal(remote.state.snapshot.queue,null);
+});
+
+test("missing and duplicate routes suspend automatic local samples",async()=>{
+ const {state:s,events:e}=setup({reply:view()});
+ await e.installed();assert.equal(s.rpc.length,1);
+ s.tabs=[tab(1,A,true)];await e.removed();assert.equal(s.alarm,null);assert.equal(s.snapshot.queue,undefined);
+ await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,1);
+ s.tabs=[tab(1,A,true),tab(2,B),tab(4,B)];await e.created();assert.equal(s.alarm,null);
+ await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,1);
+ s.tabs=[tab(1,A,true),tab(2,B)];await e.removed();assert.equal(s.alarm.periodInMinutes,1);
+ await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,2);
+});
+test("sample expires, and tab change invalidates prior sample without RPC",async()=>{
+ const {state:s,events:e}=setup({reply:view()});await e.installed();
+ s.now+=76000;await e.activated();assert.equal(s.rpc.length,1);assert.equal(s.snapshot.queue,undefined);
+ await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,2);
+ s.tabs=[tab(1,A),tab(2,B,true)];await e.activated();assert.equal(s.rpc.length,2);assert.equal(s.snapshot.queue,undefined);
+});
+test("offline broker does not retry within a tick",async()=>{
+ const {state:s,events:e}=setup();await e.installed();assert.equal(s.rpc.length,1);assert.equal(s.snapshot.queue,null);
+ await e.activated();assert.equal(s.rpc.length,1);
+ await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,2);
+ s.allowed=false;await e.revoked();await e.alarm({name:"cc-passive-local-view"});assert.equal(s.rpc.length,2);assert.equal(s.alarm,null);
 });

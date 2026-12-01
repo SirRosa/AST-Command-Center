@@ -1,4 +1,4 @@
-/* 0.1.4 passive preview: Chrome tab metadata and explicit loopback Queue view.
+/* 0.1.5 passive preview: Chrome tab metadata and bounded loopback Queue samples.
  * No content scripts, DOM, remote requests, generation polling or send.
  * One user gesture requests optional origin access; no per-tab BIND.
  * Read exactly locally registered routes, never infer agent readiness. */
@@ -7,7 +7,7 @@ importScripts("routes.js","config.js");
 const ORIGIN={origins:["https://chatgpt.com/*"]};
 const ROUTE=/^https:\/\/chatgpt\.com\/c\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const LABEL=/^[A-Z][A-Z0-9]{0,7}$/;
-const KEY="ccPassiveSnapshot";
+const KEY="ccPassiveSnapshot", ALARM="cc-passive-local-view", SAMPLE_TTL=75000;
 const DEFAULT="CC passive: click once to allow site access; no sending";
 let running=null,dirty=false,queueRequested=false;
 function validRoutes(value){
@@ -57,7 +57,7 @@ function blank(permission,status){
  return {permission,agents:routes.map(x=>({id:x.id,status,tabIds:[],windowIds:[]})),sameWindow:false};
 }
 // Read-only bounded sample; the only network destination is the paired
-// loopback broker, and only an explicit user click can request this sample.
+// loopback broker. One alarm per minute when exact registered tabs exist.
 const QUEUE_STATES=new Set(["IDLE","WORKING","DISPATCHING","UNCERTAIN"]);
 const HASH=/^[a-f0-9]{64}$/;
 async function queueSample(){
@@ -81,29 +81,46 @@ async function queueSample(){
   return {sampledAt:Date.now(),paused:v.paused,projectPaused:v.project_paused,agents:v.agents.map(({id,state,queued,blocked,uncertain})=>({id,state,queued,blocked,uncertain}))};
  }catch(_){return null;}
 }
+async function samplingAlarm(enabled){
+ if(!enabled){await chrome.alarms.clear(ALARM);return;}
+ const old=await chrome.alarms.get(ALARM);
+ if(!old||old.periodInMinutes!==1)await chrome.alarms.create(ALARM,{delayInMinutes:1,periodInMinutes:1});
+}
+const eligible=state=>state.permission===true&&state.agents.length===routes.length&&routes.length>0&&state.agents.every(a=>a.tabIds.length===1&&["ACTIVE","BACKGROUND"].includes(a.status));
+const browserKey=state=>JSON.stringify({permission:state?.permission,agents:state?.agents,sameWindow:state?.sameWindow});
 async function refresh(sampleQueue=false){
- if(!routes.length){await publish(blank(false,"UNCONFIGURED"),"CFG","CC passive: no valid local route configuration");return;}
+ if(!routes.length){await samplingAlarm(false);await publish(blank(false,"UNCONFIGURED"),"CFG","CC passive: no valid local route configuration");return;}
  try{
-  if(!await chrome.permissions.contains(ORIGIN)){await publish(blank(false,"NO_PERMISSION"),"OFF",DEFAULT);return;}
+  if(!await chrome.permissions.contains(ORIGIN)){await samplingAlarm(false);await publish(blank(false,"NO_PERMISSION"),"OFF",DEFAULT);return;}
   // Exact URL match patterns plus exact equality again in inventory.
   // Never query all tabs or persist raw URL/title/page content.
   const tabs=await chrome.tabs.query({url:routes.map(x=>x.route)});
-  if(!await chrome.permissions.contains(ORIGIN)){await publish(blank(false,"NO_PERMISSION"),"OFF",DEFAULT);return;}
+  if(!await chrome.permissions.contains(ORIGIN)){await samplingAlarm(false);await publish(blank(false,"NO_PERMISSION"),"OFF",DEFAULT);return;}
   const state=inventory(tabs);
-  // No sample survives an identity/permission change. A fresh click samples
-  // the existing local Queue; browser events do not trigger broker calls.
-  if(sampleQueue){
+  const allowed=eligible(state);
+  await samplingAlarm(allowed);
+  // Only install/startup/consent or the minute alarm requests a local sample.
+  // Ordinary tab events never cause broker traffic. Samples are discarded
+  // on browser identity/state change, permission loss, expiry or RPC failure.
+  if(allowed&&sampleQueue){
    state.queue=await queueSample();
-   if(!await chrome.permissions.contains(ORIGIN)){await publish(blank(false,"NO_PERMISSION"),"OFF",DEFAULT);return;}
-   // Re-query after asynchronous sample; never attach data to changed tabs.
+   if(!await chrome.permissions.contains(ORIGIN)){await samplingAlarm(false);await publish(blank(false,"NO_PERMISSION"),"OFF",DEFAULT);return;}
    const fresh=inventory(await chrome.tabs.query({url:routes.map(x=>x.route)}));
-   if(JSON.stringify(fresh)!==JSON.stringify({...state,queue:undefined}))return await publish(fresh,"?","CC passive: tab set changed during Queue sample; click to refresh");
+   if(browserKey(fresh)!==browserKey(state)){
+    await samplingAlarm(eligible(fresh));
+    return await publish(fresh,"?","CC passive: tab set changed during Queue sample; no send");
+   }
+  }else if(allowed){
+   const prev=(await chrome.storage.session.get(KEY))[KEY];
+   const q=prev?.queue,age=q?Date.now()-q.sampledAt:Infinity;
+   if(browserKey(prev)===browserKey(state)&&Number.isFinite(age)&&age>=0&&age<=SAMPLE_TTL)state.queue=q;
   }
   const count=state.agents.filter(a=>a.tabIds.length===1&&a.status!=="DUPLICATE").length;
   const q=state.queue;
-  const title="CC passive: "+state.agents.map(a=>a.id+" "+a.status).join("; ")+(state.sameWindow?"; same window":"")+(q?"; Queue sample "+(q.paused||q.projectPaused?"PAUSED":"OPEN")+"; "+q.agents.map(a=>a.id+" "+a.state+" q="+a.queued+" blocked="+a.blocked+" uncertain="+a.uncertain).join("; "):sampleQueue?"; Queue unavailable":"; click to sample Queue")+"; no send";
+  const title="CC passive: "+state.agents.map(a=>a.id+" "+a.status).join("; ")+(state.sameWindow?"; same window":"")+(q?"; Queue sample "+(q.paused||q.projectPaused?"PAUSED":"OPEN")+"; "+q.agents.map(a=>a.id+" "+a.state+" q="+a.queued+" blocked="+a.blocked+" uncertain="+a.uncertain).join("; "):allowed?(sampleQueue?"; local Queue unavailable":"; local Queue awaiting sample"):"; local Queue suspended")+"; no send";
   await publish(state,String(count)+"/"+routes.length,title);
  }catch(_){
+  await samplingAlarm(false).catch(()=>{});
   await publish(blank(false,"UNKNOWN"),"ERR","CC passive: metadata unavailable; no action");
  }
 }
@@ -122,9 +139,10 @@ chrome.action.onClicked.addListener(()=>{
  // No await before request: preserve the genuine user gesture.
  return chrome.permissions.request(ORIGIN).then(()=>schedule(true),()=>schedule());
 });
-chrome.runtime.onInstalled.addListener(()=>schedule());
-chrome.runtime.onStartup.addListener(()=>schedule());
-chrome.permissions.onAdded.addListener(()=>schedule());
+chrome.runtime.onInstalled.addListener(()=>schedule(true));
+chrome.runtime.onStartup.addListener(()=>schedule(true));
+chrome.permissions.onAdded.addListener(()=>schedule(true));
+chrome.alarms.onAlarm.addListener(a=>{if(a.name===ALARM)return schedule(true);});
 chrome.permissions.onRemoved.addListener(()=>schedule());
 chrome.tabs.onCreated.addListener(()=>schedule());
 chrome.tabs.onRemoved.addListener(()=>schedule());

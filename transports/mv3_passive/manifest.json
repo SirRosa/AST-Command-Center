@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Command Center — passive tab monitor",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "minimum_chrome_version": "120",
   "permissions": [
-    "storage"
+    "storage",
+    "alarms"
   ],
   "optional_host_permissions": [
     "https://chatgpt.com/*"
@@ -13,7 +14,7 @@
     "service_worker": "worker.js"
   },
   "action": {
-    "default_title": "Command Center: tab inventory / explicit local Queue view"
+    "default_title": "Command Center: passive tab inventory and local Queue status"
   },
   "host_permissions": [
     "http://127.0.0.1/*"
