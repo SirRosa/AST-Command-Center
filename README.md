@@ -153,6 +153,23 @@ Kryterium odbioru bonusowego: widok prezentuje liczniki i alarmy z pkt 4 bez uda
 - Stan oczekuje na test / test w toku / wynik gotowy / wymagane poprawki jest widoczny w panelu i rozróżniany od IDLE oraz ERROR. Nie wznawiać bezcelowo wykonawcy czekającego na test, jeżeli nie ma niezależnej pracy; zlecenie lub wynik staje się sygnałem do odpowiedniej dalszej tury. Handoff agenta/Testera, restart CC, anulowanie, zastąpienie nieaktualnego kandydata oraz niepewne dostarczenie nie mogą zgubić requestu ani wywołać podwójnego testu.
 - Odbiór docelowy: fixture wielu wykonawców → zajęty/gotowy Tester → kompatybilny batch → wynik do właściwych agentów → naprawa → celowany retest, z duplikatem, błędem, zmianą generacji, restartem, pauzą i limitem 6. Następnie kontrolowany rzeczywisty PoC, dopiero po odbiorze transportu i strażnika. Nie modyfikować aktualnego protokołu v2 ani kodu w ramach tej decyzji; ewentualne nowe typy TEST_REQUEST/TEST_RESULT są propozycją do zweryfikowanego rozszerzenia kontraktu, nie istniejącą funkcją.
 
+## Późniejsze rozszerzenia — DEFERRED / POST_FOUNDATION (decyzja użytkownika 2026-12-01)
+
+**Nie są aktualnym przydziałem, warunkiem ukończenia DEC-012 ani bramką pierwszej wersji.** Najpierw rzeczywista dwukierunkowa komunikacja, minimalna integracja transportu z istniejącą kolejką, wiarygodna gotowość odbiorcy i podstawowy cykl zadanie → raport → dalsze zadanie. Potem odbiór podstawowej koordynacji i obowiązujących już minimalnych zabezpieczeń, w tym limitu 6 i pauzy po ograniczeniu usługi, oraz kontrolowany pilotaż. Dopiero po wykazaniu działających fundamentów i odrębnym przydziale rozwijać niżej wymienione funkcje. Nie blokować postępu transportu planowaniem ani implementacją tych rozszerzeń. Nie osłabiać obecnych zasad bezpieczeństwa i nie duplikować istniejących komponentów.
+
+| Rozszerzenie | Cel docelowy |
+|---|---|
+| Priorytety wiadomości | Pilne blokady i decyzje przed rutynowymi raportami; respektować zależności, kolejność i zapobiegać głodzeniu starszych zadań. |
+| Wykrywanie zakleszczeń | Rozpoznawać cykliczne zależności i wzajemne oczekiwanie agentów; odróżniać od uzasadnionego oczekiwania na test lub użytkownika. Jednorazowa eskalacja do Dyrygenta, bez samowolnej zmiany właścicieli. |
+| Rozszerzona kontrola częstotliwości wysyłek | Wygładzać nagłe serie aktywacji na podstawie własnych metadanych CC; konfigurowalne ograniczenia poniżej obowiązującego maksimum, bez prób odkrywania limitów platformy przez ich osiąganie. Po sygnale ograniczenia pauza, bez automatycznych ponowień lub obejść. |
+| Wykrywanie zapętleń | Rozpoznawać powtarzające się nieskuteczne operacje, identyczne błędy lub powroty do tego samego checkpointu bez postępu; bazować na dostępnych dowodach, nie odczytywać automatycznie odpowiedzi ani historii. Przerwać automatyczne wznowienia danego zakresu i eskalować przy potwierdzonym problemie. |
+| Panel decyzji użytkownika | Jedno miejsce na wymagane decyzje, kontekst, przyczynę, dowody, dostępne działania i stan oczekiwania; nie zastępować rzeczywistych uprawnień użytkownika. |
+| Statystyki efektywności | Zmierzone czasy aktywności i oczekiwania, błędy, handoffy oraz zakończone zadania; oznaczać niepełne dane i nie oceniać wydajności wyłącznie liczbą commitów lub calli. |
+| Harmonogram pracy CC | Konfigurowalne okresy aktywności i ciszy; poza nimi nie rozpoczynać nowych tur, zachować kolejkę i bezpiecznie rozliczać trwające operacje. Nie przerywać przymusowo odpowiedzi lub lokalnych procesów. |
+| Raport zbiorczy | Okresowe podsumowanie rzeczywistych postępów, zależności, zaległości, kosztów i potrzebnych decyzji na podstawie istniejących danych GitHub/CC; bez dodatkowej stale aktywnej rozmowy ani zbędnych wywołań modelu. |
+
+Kolejność i zakres tych rozszerzeń ustalić dopiero na podstawie potrzeb zaobserwowanych podczas pracy działającego CC. Preferować najmniejszą zmianę istniejącej kolejki, monitora i panelu; fixture przed celowanym odbiorem rzeczywistym. Status wszystkich powyższych rozszerzeń: DEFERRED, nie nowe zadania dla obecnych agentów. Podstawowe zabezpieczenia konieczne do bezpiecznego transportu (dokładne adresowanie, gotowość, deduplikacja, pauza, brak niepewnych ponowień) pozostają obowiązujące.
+
 ## Niezbędne funkcje pierwszej wersji
 
 - Rejestr projektów, Dyrygentów i Wykonawców; stabilny klucz project_id/agent_id oraz lokalne mapowanie na identyfikator/URL rozmowy. Tytuł czatu jest etykietą, nie kluczem routingu. Tworzenie nowych rozmów, nadawanie dokładnej nazwy i ponowne używanie istniejących; zweryfikować możliwości adaptera w Chrome.
