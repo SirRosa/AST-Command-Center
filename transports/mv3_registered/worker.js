@@ -191,20 +191,45 @@ async function operate(url,phase,prompt,deadline){
   if(!form||!enabled(e)||e.readOnly)return null;
   return {e,form};
  };
- // READBACK_BEGIN: serialize only supported plain-text structures, never layout whitespace.
+ // READBACK_BEGIN: exact text, including transparent editor-generated link marks.
  function logicalDraftText(e){
   const lf=s=>s.replace(/\r\n?/g,"\n");
   if(e instanceof HTMLTextAreaElement)return lf(e.value);
-  const inline=n=>{
+  const unsupported=code=>{throw Error("DRAFT_MARKUP_UNSUPPORTED_"+code);};
+  const permitted=n=>{
+   if(n.hidden||n.getAttribute("contenteditable")==="false"||n.getAttribute("aria-hidden")==="true"||n.hasAttribute("inert"))unsupported("HIDDEN_OR_NONEDITABLE");
+   const style=getComputedStyle(n);
+   if(style.display==="none"||style.visibility!=="visible"||style.opacity==="0")unsupported("HIDDEN_OR_NONEDITABLE");
+   return style;
+  };
+  const inline=(n,depth=0)=>{
+   if(depth>12)unsupported("DEPTH");
    if(n.nodeType===Node.TEXT_NODE)return n.nodeValue;
-   if(n.nodeType===Node.ELEMENT_NODE&&n.tagName==="BR"&&!n.hidden)return "\n";
-   throw Error("DRAFT_MARKUP_UNSUPPORTED");
+   if(n.nodeType!==Node.ELEMENT_NODE)unsupported("NODE_TYPE");
+   const style=permitted(n);
+   if(n.tagName==="BR")return "\n";
+   if(n.tagName==="A"){
+    if(style.display!=="inline"||n.querySelector("a,br,img,video,iframe,[contenteditable=false]"))unsupported("LINK_STRUCTURE");
+    const content=[...n.childNodes].map(x=>inline(x,depth+1)).join("");
+    // Queue prompts contain literal immutable GitHub document URLs. Do not
+    // accept a deceptive label, different destination, or arbitrary link.
+    const href=n.getAttribute("href");
+    if(content!==href||!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/blob\/[a-f0-9]{40}\/[A-Za-z0-9_./%&-]+$/.test(content))unsupported("LINK_TARGET");
+    return content;
+   }
+   if(n.tagName==="SPAN"){
+    if(style.display!=="inline"&&style.display!=="contents")unsupported("SPAN_LAYOUT");
+    return [...n.childNodes].map(x=>inline(x,depth+1)).join("");
+   }
+   unsupported(["B","STRONG","EM","I","CODE","PRE","UL","OL","LI","IMG","P","DIV"].includes(n.tagName)?n.tagName:"OTHER_TAG");
   };
   const block=n=>{
-   if(n.hidden)throw Error("DRAFT_MARKUP_UNSUPPORTED");
+   permitted(n);
    const children=[...n.childNodes];
-   if(children.length===1&&children[0].nodeType===Node.ELEMENT_NODE&&children[0].tagName==="BR"&&!children[0].hidden)return "";
-   return children.map(inline).join("");
+   if(children.length===1&&children[0].nodeType===Node.ELEMENT_NODE&&children[0].tagName==="BR"){
+    permitted(children[0]);return "";
+   }
+   return children.map(x=>inline(x)).join("");
   };
   const lines=[];let run=null;
   for(const n of e.childNodes){
@@ -226,7 +251,7 @@ async function operate(url,phase,prompt,deadline){
   if(current.e!==e)return "POST_EDITOR_CHANGED";
   if(current.form!==form)return "POST_FORM_CHANGED";
   try{return logicalDraftText(e)===prompt?null:"DRAFT_TEXT_MISMATCH";}
-  catch(_){return "DRAFT_MARKUP_UNSUPPORTED";}
+  catch(error){const reason=error?.message;return typeof reason==="string"&&/^DRAFT_MARKUP_UNSUPPORTED_[A-Z_]{1,40}$/.test(reason)?reason:"DRAFT_MARKUP_UNSUPPORTED";}
  };
  if(phase==="deliver"){
   document.addEventListener("visibilitychange",watchForeground);
