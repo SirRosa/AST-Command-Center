@@ -5,10 +5,12 @@ configuration, per-document grants, one bounded command per broker instance.
 No separate durable queue, registry, polling of chat outputs, or auto admission.
 """
 from pathlib import Path
-import argparse, hashlib, hmac, json, re, secrets, shutil, socket, threading, time
+import argparse, hashlib, hmac, json, re, secrets, shutil, socket, threading, time, sys
 from dataclasses import dataclass
 from http.server import HTTPServer, BaseHTTPRequestHandler
-from transports.mv3_roundtrip.bridge import resolve_registered_route, ID, ROUTE
+# Explicit source-root import for an isolated pinned checkout, including -I CLI.
+if __package__ in (None,""):sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from transports.mv3_roundtrip.bridge import resolve_registered_route, ID
 
 BINDING=re.compile(r"[a-f0-9]{32}")
 TOKEN=re.compile(r"[A-Za-z0-9_-]{32,100}")
@@ -96,6 +98,9 @@ class RegisteredSession:
         with self.cv:
             if self.closed:raise ValueError()
             now=time.monotonic()
+            if path=="/target":
+                if d!={}:raise ValueError()
+                return {"route":self.route if not self.collision and not self.taken and self._route_ok() else None}
             if path=="/poll":
                 if set(d)!={"binding","route"} or not isinstance(d["binding"],str) or not BINDING.fullmatch(d["binding"]) or d["route"]!=self.route or not self._route_ok():raise ValueError()
                 if self.binding is None:self.binding=Binding(d["binding"],now+75)

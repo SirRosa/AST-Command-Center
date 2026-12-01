@@ -22,6 +22,10 @@ async function inject(g,phase,prompt="",deadline=g.until){
  if(a.length!==1||a[0].frameId!==0||!a[0].documentId||(g.doc&&g.doc!==a[0].documentId))throw Error("DOCUMENT_CHANGED");
  return {doc:a[0].documentId,result:a[0].result};
 }
+function selectedGrant(gs,route){
+ const matches=gs.filter(g=>validGrant(g)&&g.route===route);
+ return matches.length===1?matches[0]:null;
+}
 async function ensureAlarm(){const gs=(await getGrants()).filter(validGrant);await save(gs);}
 chrome.runtime.onStartup.addListener(()=>void ensureAlarm());
 chrome.runtime.onInstalled.addListener(()=>void ensureAlarm());
@@ -32,7 +36,16 @@ chrome.action.onClicked.addListener(async tab=>{
   const old=gs.find(g=>g.tabId===tab.id);
   if(old){await save(gs.filter(g=>g.tabId!==tab.id));await badge(tab.id,"OFF","Grant removed; click to grant again");return;}
   if(!Number.isInteger(tab.id)||!tab.active||!ROUTE.test(tab.url||"")||tab.discarded||tab.pendingUrl||tab.status!=="complete"){await badge(tab.id,"ERR","Exact conversation unavailable");return;}
-  if(gs.some(g=>g.route===tab.url)||gs.length>=MAX_GRANTS){await badge(tab.id,"ERR","Duplicate route or grant limit; revoke old grant first");return;}
+  // A removed tab may have closed while a command was in flight. Inspect only
+  // a previously granted duplicate, not unrelated tabs.
+  const prior=gs.find(g=>g.route===tab.url);
+  if(prior){
+   let existing;
+   try{existing=await chrome.tabs.get(prior.tabId);}catch(_){}
+   if(tabMatches(existing,prior)){await badge(tab.id,"ERR","Duplicate granted route; revoke old grant first");return;}
+   gs=gs.filter(g=>g.binding!==prior.binding);await save(gs);
+  }
+  if(gs.length>=MAX_GRANTS){await badge(tab.id,"ERR","Grant limit; revoke an old grant first");return;}
   const g={tabId:tab.id,route:tab.url,binding:crypto.randomUUID().replace(/-/g,""),until:Date.now()+GRANT_MS,lastRequest:null};
   // Arm validates current composer; no action or claim here.
   const p=await inject(g,"arm");if(p.result?.status!=="ARMABLE"){await badge(tab.id,"ERR",p.result?.reason||"Preflight failed");return;}
@@ -42,13 +55,22 @@ chrome.action.onClicked.addListener(async tab=>{
 });
 chrome.tabs.onRemoved.addListener(async id=>{
  // Only local granted tab bindings. No discovery.
- const gs=await getGrants();if(gs.some(g=>g.tabId===id))await save(gs.filter(g=>g.tabId!==id));
+ if(busy)return;busy=true;
+ try{const gs=await getGrants();if(gs.some(g=>g.tabId===id))await save(gs.filter(g=>g.tabId!==id));}finally{busy=false;}
 });
 chrome.alarms.onAlarm.addListener(async alarm=>{
  if(alarm.name!==ALARM||busy)return;busy=true;
  try{
-  let gs=await getGrants();
-  for(const g of gs.slice()){
+  let gs=(await getGrants()).filter(validGrant);
+  await chrome.storage.session.set({grants:gs});
+  if(!gs.length){await chrome.alarms.clear(ALARM);return;}
+  // One authenticated localhost query; do not touch any chat when broker absent.
+  let target;
+  try{target=(await rpc("/target",{})).route;}catch(_){return;}
+  if(typeof target!=="string"||!ROUTE.test(target))return;
+  const selected=selectedGrant(gs,target);
+  if(!selected)return;
+  for(const g of [selected]){
    const revoke=async reason=>{gs=gs.filter(x=>x.binding!==g.binding);await chrome.storage.session.set({grants:gs});await badge(g.tabId,"STOP",reason);};
    if(!validGrant(g)){await revoke("Grant expired");continue;}
    let t;

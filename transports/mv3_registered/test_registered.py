@@ -28,6 +28,9 @@ class Test(unittest.TestCase):
         return SimpleNamespace(target=SimpleNamespace(project=P,agent="R",url=ROUTE),binding=binding,event_id=event,correlation_id=event+"-turn",prompt="Queue exact fixture\nSecond line")
     def run_attempt(self,event,allowed=True):
         with RegisteredSession(self.install,self.db,P,"R",timeout=8) as s:
+            self.assertEqual(self.post("/target",{},"bad")[0],403)
+            self.assertEqual(self.post("/target",{"arbitrary":"query"})[0],400)
+            self.assertEqual(self.post("/target",{}),(200,{"route":ROUTE}))
             self.assertEqual(self.post("/poll",{"binding":B,"route":ROUTE},"bad")[0],403)
             self.assertEqual(self.post("/poll",{"binding":B,"route":ROUTE+"x"})[0],400)
             self.assertEqual(self.post("/poll",{"binding":B,"route":ROUTE}),(200,{"request":None}))
@@ -43,6 +46,7 @@ class Test(unittest.TestCase):
             self.assertEqual(a["prompt"],cmd.prompt)
             self.assertEqual(a["prompt_sha256"],hashlib.sha256(cmd.prompt.encode()).hexdigest())
             self.assertEqual(a["event_id"],event)
+            self.assertEqual(self.post("/target",{}),(200,{"route":None}))
             self.assertEqual(self.post("/poll",{"binding":B,"route":ROUTE}),(200,{"request":None}))
             key={"binding":B,"request_id":a["request_id"]}
             self.assertEqual(self.post("/authorize",{**key,"binding":"b"*32})[0],400)
@@ -71,5 +75,6 @@ class Test(unittest.TestCase):
             self.post("/poll",{"binding":B,"route":ROUTE});arm=s.wait_for_binding(1)
             with closing(sqlite3.connect(self.db)) as c,c:
                 c.execute("UPDATE agents SET url=? WHERE project=? AND id=?",("https://chatgpt.com/c/00000000-0000-0000-0000-000000000002",P,"R"))
+            self.assertEqual(self.post("/target",{}),(200,{"route":None}))
             self.assertEqual(s.invoke(self.command(arm.binding,"changed"),lambda:True)["status"],"NOT_SENT")
 if __name__=="__main__":unittest.main(verbosity=2)
