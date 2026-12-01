@@ -28,9 +28,11 @@ class Fixture:
     def deliver(self, claim, obs, authorize):
         self.before_guard()
         if not authorize():
-            return Delivery(obs.target, obs.generation, "NOT_SENT", True)
+            return Delivery(obs.target, obs.generation, "NOT_SENT", True,
+                            claim["event_id"], claim["lease"])
         self.sends.append(claim["event_id"])
-        return self.result(obs.target, obs.generation)
+        result = self.result(obs.target, obs.generation)
+        return replace(result, event_id=claim["event_id"], lease=claim["lease"])
 
 
 class MonitorTests(unittest.TestCase):
@@ -63,7 +65,7 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(self.q.ingest(event(), REPO))
         self.q.ingest(event("e2", corr="run2"), REPO)
         self.assertEqual(self.m.tick().status, "DELIVERED")
-        self.assertEqual(len(self.adapter.observations), 2)
+        self.assertEqual(len(self.adapter.observations), 3)
         self.assertEqual(self.m.tick().status, "WAITING")
         self.assertEqual(self.adapter.sends, ["e1"])
         self.assertEqual(self.state("e2"), "QUEUED")
@@ -108,6 +110,26 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(self.adapter.sends, [])
                 with self.q.db() as c:
                     c.execute("UPDATE events SET retry_after=0")
+
+    def test_busy_at_effect_boundary(self):
+        self.adapter.change = lambda obs,count: replace(obs,state="BUSY") if count==3 else obs
+        self.assertEqual(self.m.tick().status, "QUEUED")
+        self.assertEqual(self.adapter.sends, [])
+
+    def test_wrong_lease_receipt_is_uncertain(self):
+        def wrong(claim, obs, authorize):
+            self.assertTrue(authorize())
+            return Delivery(obs.target,obs.generation,"SENT",True,claim["event_id"],"wrong")
+        self.adapter.deliver = wrong
+        self.assertEqual(self.m.tick().status, "UNCERTAIN")
+
+    def test_double_authorization_is_uncertain(self):
+        def duplicate(claim, obs, authorize):
+            self.assertTrue(authorize())
+            self.assertFalse(authorize())
+            return Delivery(obs.target,obs.generation,"SENT",True,claim["event_id"],claim["lease"])
+        self.adapter.deliver = duplicate
+        self.assertEqual(self.m.tick().status, "UNCERTAIN")
 
     def test_expired_after_observation_before_effect(self):
         self.adapter.before_guard = lambda: setattr(self, "now", 106.0)
@@ -192,7 +214,8 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.state(), "UNCERTAIN")
 
     def test_sent_without_authorization_is_uncertain(self):
-        self.adapter.deliver = lambda claim, obs, authorize: Delivery(obs.target,obs.generation,"SENT",True)
+        self.adapter.deliver = lambda claim, obs, authorize: Delivery(
+            obs.target,obs.generation,"SENT",True,claim["event_id"],claim["lease"])
         self.assertEqual(self.m.tick().status, "UNCERTAIN")
 
     def test_busy_target_does_not_block_other_agent(self):
