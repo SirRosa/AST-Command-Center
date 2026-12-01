@@ -147,3 +147,17 @@ TELEMETRY_REPORTING_ACCEPTED_OFFLINE_SCOPED. Branch work/cc-c-telemetry-reportin
 ## 2026-12-01 — odbiór CC-D DEC-006 i handoff CC-2
 
 FINAL_DEC005_ACCEPTED_SCOPED. integration/cc-dec-005 head 7ed46a378d77fd2885f00ae26e95a527ab970c4c; raport tasks/CC-D-DEC-006-Delivery.md w tym commicie. Ref/diff/raport i rzeczywiste logi Windows CI 46627639960/job 142573467226 zweryfikowane: checkout 27a4a67cd79588a8d1dec6b67c1ed8f9206ac45e, 243/243 PASS + HTTP/Service Worker; po CI tylko raport. Delta od 82d314f wyłącznie workflow, test harness MV3 i raport. Kalibracja syntetyczna PASS, real calibration NOT_RUN. Merge DEC-005 do main PENDING; nie utworzono PR ani nie scalono w przerwanej odpowiedzi. CC-D zakończony. CC-C DEC-006 zaakceptowany wcześniej, oczekuje integracji. CC-A2 branch work/cc-a2-chat-lifecycle odczytany head c884c21394d19f88bce567ff5a30899a63fcb9da, dostawa jeszcze nieodebrana. Użytkownik zarządził wymianę Dyrygenta po błędach odpowiedzi. HANDOFF.md zaktualizowany w 68e39d19eb2c06c670ee154cd37f27c01839b57a; CC-2 przejmuje pełną koordynację. Najpierw merge przyjętej DEC-005 z weryfikacją ref, potem odbiór A2 i integracja DEC-006, dalszy runtime smoke ReMCP zgodnie z osobną autoryzacją. Nie zmieniono przydziałów, nie uruchomiono lokalnych operacji, nie wdrożono produkcji ani nie zmieniono PWG. MANUAL_ONLY, REAL_READINESS UNKNOWN_BLOCKED, AUTO_TRANSPORT NOT_RUN. Nie powtarzać zaakceptowanych testów i pomiarów bez przesłanki. Poprzedni Dyrygent kończy pracę.
+
+## 2026-12-01 — CC-2 takeover / CC-DEC-007
+
+CC-2 is sole conductor; previous conductor retired. Read requested main documentation, verified initial main 31f700382d871fff0720db1924d1cafa0ebf61d5 and exact delivery heads. DEC-005 merged PR #11 -> main 9d97cc0e692acbe2b0964ace09681b89ff517141; compare accepted D tree shows only preserved conductor docs. CC-A2 CHAT_LIFECYCLE_BASE ACCEPTED_OFFLINE_SCOPED c884c21394d19f88bce567ff5a30899a63fcb9da: actual Windows CI 46627949670/job 142574557604, exact tested SHA 8260621f83f12b1cef1d8e6561493ac2eec20442, 21/21 PASS; targeted code/diff and report verified, post-test only report/workflow removal. Fixture-only; v2 late old producer remains unresolved, no live approval. C acceptance unchanged. PR #12/#13 merged pinned A2/C deliveries into integration/cc-dec-006 at 52593eb5291ed3b71c4ccc9eb62fb77fcdbddcbe; verified seven expected files vs main. Combined CI NOT_RUN, DEC-006 not merged to main.
+
+[CC-DEC-007](tasks/CC-DEC-007.md), decision commit 9a4ff91a4c0b485aa814367bcb4f4f0c45b456b7.
+
+| ID | Branch | Assignment |
+|---|---|---|
+| CC-D | integration/cc-dec-006 | FINAL_DEC006_VERIFY START_AUTHORIZED_OFFLINE |
+| CC-C | work/cc-c-runtime-smoke-prep | RUNTIME_SMOKE_PREP START_AUTHORIZED_OFFLINE |
+| CC-A2 | work/cc-a2-ingress-contract | GENERATION_INGRESS_CONTRACT START_AUTHORIZED_OFFLINE |
+
+All baseline 52593eb5291ed3b71c4ccc9eb62fb77fcdbddcbe; branches created, nonoverlapping ownership. Prompts supplied to operator for manual transfer, delivery not confirmed. D is sole integrator, C prepares isolated real smoke without host execution, A2 resolves specific ingress ambiguity offline. Next: D acceptance/merge, then separately authorized isolated ReMCP smoke. GitHub/CI GRANTED, all local slots DENIED, Windows only. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED; auto transport NOT_RUN; deployment NOT_RUN; no PWG/local operations. No repeated accepted tests.
