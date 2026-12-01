@@ -54,6 +54,8 @@ def verified_event(sources, *, project, sender, recipient, event_id,
 
 
 def send(q, sources, **reference):
+    if hasattr(q,"submit_pinned"):
+        return q.submit_pinned(sources,**reference)
     e = verified_event(sources, **reference)
     accepted = q.ingest(e, reference["repository"])
     with q.db() as c:
@@ -147,6 +149,8 @@ def reserve_resume(q, sources, *, now=None, **reference):
     # The existing polling contract remains unchanged; do not undo a checkpoint
     # which polling already admitted. Recheck under the reservation transaction.
     with q.db() as c:
+        from generation_ingress import deny_managed
+        deny_managed(c,project)
         candidates = [
             row for row in c.execute("SELECT body,state FROM events WHERE project=? AND recipient=?",
                                      (project, agent))
@@ -163,6 +167,8 @@ def reserve_resume(q, sources, *, now=None, **reference):
     q.ingest(e, reference["repository"])
     now = time.time() if now is None else now
     with q.db() as c:
+        from generation_ingress import deny_managed
+        deny_managed(c,project)
         init_resume_metadata(c)
         previous = resume_row(c, project, agent, release)
         if previous:
@@ -220,6 +226,8 @@ def inspect_resume(q, project, agent, release, *, cancel=None, now=None):
     require(cancel is None or cancel in CANCEL_REASONS, "invalid cancellation")
     now = time.time() if now is None else now
     with q.db() as c:
+        from generation_ingress import deny_managed
+        deny_managed(c,project)
         init_resume_metadata(c)
         row = resume_row(c, project, agent, release)
         if cancel is not None:
@@ -312,6 +320,7 @@ def checkpoint_body(c, intent):
 
 def resume_targets(q):
     """Internal monitor discovery only. No READY assertion and no dispatch."""
+    from generation_ingress import managed
     with q.db() as c:
         if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]!="0":
             return []
@@ -323,7 +332,7 @@ def resume_targets(q):
                     AND a.state='IDLE' AND a.correlation IS NULL
                     AND a.url LIKE 'http://127.0.0.1:%/fixture/%'
                     AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=a.project)
-                    ORDER BY a.project,a.id""",(time.time(),))]
+                    ORDER BY a.project,a.id""",(time.time(),)) if not managed(c,row["project"])]
 
 
 def promote_resume(q, observation, *, lifecycle_clear=False, max_age=5.0):
@@ -339,6 +348,8 @@ def promote_resume(q, observation, *, lifecycle_clear=False, max_age=5.0):
     if not ready(observation,project,agent,url,lifecycle_clear,max_age):
         return None
     with q.db() as c:
+        from generation_ingress import managed
+        if managed(c,project):return None
         init_resume_metadata(c)
         if paused(c,project) or not ready(observation,project,agent,url,lifecycle_clear,max_age):
             return None
@@ -385,6 +396,8 @@ def promote_resume(q, observation, *, lifecycle_clear=False, max_age=5.0):
 
 
 def check_resume(c, event, intent, observation, lifecycle_clear, max_age, *, claimed=False):
+    from generation_ingress import managed
+    if managed(c,event["project"]):return False
     if intent is None or intent["state"]!="PROMOTED" or intent["authorized"]:
         return False
     if checkpoint_body(c,intent) is None:
@@ -432,6 +445,8 @@ def authorize_resume(q,claim,observation,*,lifecycle_clear=False,max_age=5.0):
         if (event is None or event["state"]!="DISPATCHING" or event["lease"]!=claim.get("lease")
                 or event["project"]!=claim.get("project") or claim.get("local_resume") is not True):
             return False
+        from generation_ingress import managed
+        if managed(c,event["project"]):return False
         intent=intent_for(c,event["id"])
         if intent is None:
             return False

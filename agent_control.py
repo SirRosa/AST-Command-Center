@@ -128,6 +128,8 @@ class ScopedQueue(Queue):
         require(row is not None and hmac.compare_digest(route_digest(row["url"]),
                                                         current["route_sha256"]),
                 "actor mapping changed or unregistered")
+        from generation_ingress import scoped_binding
+        scoped_binding(c,current,self.action)
         if self.bound_sources is not None:
             require(sources_for(self.home,current["project"]) == self.bound_sources,
                     "trusted source changed")
@@ -146,6 +148,31 @@ class ScopedQueue(Queue):
                 and event["type"] in g["event_types"], "event outside grant")
         # No local event/READY/SENT route. Core still validates and deduplicates.
         return super().ingest(event, repo)
+
+    def submit_pinned(self,sources,**reference):
+        """Only authenticated send can supply the central gate's proof."""
+        from generation_ingress import scoped_binding,verify_pin
+        from cc_requests import verified_event
+        require(self.action=="send" and self.bound_sources is not None
+                and self.bound_sources==sources,"source binding required")
+        with self.db() as c:
+            binding=scoped_binding(c,self.grant,self.action)
+        if binding is None:
+            # Preserve accepted legacy behavior and its test seams.
+            e=verified_event(sources,**reference)
+            accepted=self.ingest(e,reference["repository"])
+            with self.db() as c:
+                row=c.execute("SELECT state FROM events WHERE id=?",(e["event_id"],)).fetchone()
+                state=row["state"]
+        else:
+            e,pin=verify_pin(sources,binding,reference)
+            with self.db() as c:
+                accepted=self._ingest_transaction(c,e,reference["repository"],
+                                                 proof=(self.grant,pin,sources))
+                state=c.execute("SELECT state FROM events WHERE id=?",(e["event_id"],)).fetchone()["state"]
+                self.validate_scope(c)
+        return dict(result="ACCEPTED" if accepted else "DUPLICATE",
+                    event_id=e["event_id"],queue_state=state)
 
 
 def sources_for(home, project):

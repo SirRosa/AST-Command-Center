@@ -1,0 +1,5 @@
+# CC-A2 DEC-008 — GENERATION_INGRESS_BASE (implementation checkpoint)
+
+Baseline 1bb22c99f031d11cd3e7d8cdfaa9d21b82da2681. Opt-in FIXTURE_ADMISSION_ONLY, existing projects default legacy/manual. No real routes, deployment, local slots or v3. Scope: pinned v2 TASK_ASSIGNED / REPORT_READY without release or requires_user only; managed projects cannot claim/deliver/finish/reconcile/resume/cutover/register new routes. Receipt and Queue event/log commit together. Poll only observes unadmitted IDs (count), never enqueues or releases. Trusted operator library controls opt-in, exact local grant approval, gate and epoch. Grant auth, generation, route, source and epoch independently rechecked in Queue transaction. No alternative queue. Tests and final report pending Windows CI.
+
+No OS isolation or proof of actual chat authorship. Credential/route data not exposed; operator must keep raw DB and provisioning trusted. No public new CLI for fixture provisioning. Future slice required before real or managed delivery: complete generational turn/attempt and release bindings, revocation/cutover, migration and combined integration.

@@ -193,6 +193,8 @@ def related(c,project,agent):
 
 
 def safe_boundary(c,project,agent):
+    from generation_ingress import deny_managed
+    deny_managed(c,project)
     cc.require(c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1",
                "global pause required")
     a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
@@ -472,6 +474,8 @@ class ChatLifecycle:
         """
         with self.q.db() as c:
             row=row_by_request(c,request_id)
+            from generation_ingress import deny_managed
+            deny_managed(c,row["project"])
             cc.require(row["state"] in PENDING,"request already settled")
             c.execute("UPDATE settings SET value='1' WHERE key='paused'")
             c.execute("UPDATE cl_generations SET state='UNCERTAIN',changed=? WHERE request_id=?",
