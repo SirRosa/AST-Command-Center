@@ -210,32 +210,51 @@ def git(path,*args):
     env=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="Never")
     return subprocess.check_output(["git","-C",str(path),*args],stderr=subprocess.DEVNULL,timeout=30,env=env).decode("utf-8").strip()
 
-def poll(q,source):
+def fetch_source(source):
     path=Path(source["checkout"]); repo=source["repository"]; branch=source.get("branch","main")
     project=source["project"]; prefix=source.get("event_directory","events")
     require(REPO.fullmatch(repo) and ID.fullmatch(branch) and ID.fullmatch(project),"invalid source")
     require(re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*",prefix),"invalid event directory")
-    remote=git(path,"remote","get-url","origin").rstrip("/")
-    require(remote in ("https://github.com/"+repo,"https://github.com/"+repo+".git"),"unexpected origin")
-    git(path,"fetch","--no-tags","origin",branch)
-    head=git(path,"rev-parse","FETCH_HEAD")
-    # Only immutable JSON event files in this explicitly trusted checkout.
-    files=git(path,"ls-tree","-r","--name-only",head,prefix+"/").splitlines()
     allowed=source.get("allowed_event_ids")
     require(allowed is None or (isinstance(allowed,list) and all(isinstance(x,str) and ID.fullmatch(x) for x in allowed)),"invalid event allowlist")
+    remote=git(path,"remote","get-url","origin").rstrip("/")
+    require(remote in ("https://github.com/"+repo,"https://github.com/"+repo+".git"),"unexpected origin")
+    # Do not use shared FETCH_HEAD: polling and an explicit submission may fetch concurrently.
+    tracking="refs/remotes/origin/"+branch
+    git(path,"fetch","--no-tags","--no-write-fetch-head","origin","refs/heads/"+branch+":"+tracking)
+    head=git(path,"rev-parse",tracking+"^{commit}")
+    require(SHA.fullmatch(head),"invalid source head")
+    return path,repo,project,prefix,allowed,head
+
+def read_source_event(context, f, commit=None):
+    path,repo,project,prefix,allowed,head=context
+    require(isinstance(f,str) and re.fullmatch(re.escape(prefix)+r"/[A-Za-z0-9._-]+\.json",f),"invalid event path")
+    revision=head if commit is None else commit
+    require(isinstance(revision,str) and SHA.fullmatch(revision),"invalid event commit")
+    require(git(path,"cat-file","-t",revision)=="commit","event reference is not a commit")
+    if revision!=head:
+        git(path,"merge-base","--is-ancestor",revision,head)
+        require(git(path,"rev-parse",revision+":"+f)==git(path,"rev-parse",head+":"+f),"event changed or removed")
+    require(git(path,"cat-file","-t",revision+":"+f)=="blob","event is not a file")
+    require(int(git(path,"cat-file","-s",revision+":"+f))<=16384,"event too large")
+    e=validate(json.loads(git(path,"show",revision+":"+f)),repo)
+    require(f==prefix+"/"+e["event_id"]+".json","event filename mismatch")
+    require(e["project_id"]==project,"project mismatch")
+    require(allowed is None or e["event_id"] in allowed,"event not allowlisted")
+    d=e["document"]
+    require(git(path,"cat-file","-t",d["commit"])=="commit","document reference is not a commit")
+    git(path,"merge-base","--is-ancestor",d["commit"],revision)
+    require(git(path,"cat-file","-t",d["commit"]+":"+d["path"])=="blob","document is not a file")
+    return e
+
+def poll(q,source):
+    context=fetch_source(source)
+    path,repo,project,prefix,allowed,head=context
+    files=git(path,"ls-tree","-r","--name-only",head,prefix+"/").splitlines()
     events=[]; rejected=0; accepted=0; duplicate=0
     for f in files:
         if not re.fullmatch(re.escape(prefix)+r"/[A-Za-z0-9._-]+\.json",f):continue
-        try:
-            size=int(git(path,"cat-file","-s",head+":"+f))
-            require(size<=16384,"event too large")
-            e=validate(json.loads(git(path,"show",head+":"+f)),repo)
-            require(f==prefix+"/"+e["event_id"]+".json","event filename mismatch")
-            require(e["project_id"]==project,"project mismatch")
-            require(allowed is None or e["event_id"] in allowed,"event not allowlisted")
-            git(path,"merge-base","--is-ancestor",e["document"]["commit"],head)
-            git(path,"cat-file","-e",e["document"]["commit"]+":"+e["document"]["path"])
-            events.append(e)
+        try:events.append(read_source_event(context,f))
         except (ValueError,subprocess.SubprocessError,KeyError,TypeError):
             rejected+=1
     for e in sorted(events,key=lambda e:(e["created_at"],e["event_id"])):
