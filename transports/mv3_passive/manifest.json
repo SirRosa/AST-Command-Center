@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Command Center — passive tab monitor",
+  "version": "0.1.3",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "https://chatgpt.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "Command Center: enable read-only A/B tab monitor"
+  }
+}
