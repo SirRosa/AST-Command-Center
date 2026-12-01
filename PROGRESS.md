@@ -47,3 +47,8 @@ Decyzja [CC-DEC-001](tasks/CC-DEC-001-Parallel-MVP.md), commit 913453f4f6e334263
 | Integracja | Dyrygent | WAITING_DELIVERIES | odbiór SHA i minimalnych delt, rzeczywisty odbiór manualny i nowy PoC |
 
 GitHub/CI GRANTED; CC-A2 wyłącznie izolowana lekka diagnostyka/fixture i read-only ReMCP według decyzji; pozostałe lokalne sloty DENIED. DESKTOP DENIED wszystkim. PWG v3 nietknięty. Brak uruchomienia produkcji, procesów lub zmian hosta w tej turze. Rzeczywista autonomia nadal BLOCKED; weryfikacja nowego kodu/live NOT_RUN. Dyrygent dostarcza trzy osobne prompty operatorowi; nie deklaruje uruchomienia wykonawców bez rzeczywistego potwierdzenia.
+
+## 2026-12-01 — dodatkowe wymagania docelowe użytkownika
+
+- [Context telemetry i chat lifecycle](README.md#kolejne-wymagania-użytkownika--telemetria-kontekstu-i-cykl-życia-rozmów-2026-12-01): mierniki aktywności per agent/generacja, empiryczna kalibracja ryzyka kontekstu, planowanie handoffu, tworzenie/nazywanie/rejestracja rozmów i bezpieczna zmiana generacji. Status PLAN / NOT_IMPLEMENTED. Źródła metryk: własne liczniki, GitHub, deklaracje i dane przekazane przez użytkownika; nie automatyczne pozyskiwanie odpowiedzi z ChatGPT. Brak danych = UNKNOWN; brak gwarancji rzeczywistego limitu kontekstu.
+- Dyrygent ma uwzględnić zakres w dalszym planie, nie przerywać CC-A2/CC-C/CC-D ani nie rozszerzać ich uprawnień bez jawnej decyzji. Obecna ścieżka krytyczna pozostaje transport + gotowość -> integracja -> izolowany PoC; tworzenie/nazywanie ma wcześniejszy dowód kontrolowanego PoC, autonomia NOT_RUN. Kod, stan hosta i przydziały bez zmian.
