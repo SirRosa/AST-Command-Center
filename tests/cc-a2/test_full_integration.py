@@ -120,6 +120,10 @@ class SafetyGates(unittest.TestCase):
         legacy=json.loads((ROOT/"extension/manifest.json").read_text())
         self.assertEqual(legacy["host_permissions"],["http://127.0.0.1/*"])
         with tempfile.TemporaryDirectory() as home:
+            # Exercise the actual legacy gate after valid fixture configuration,
+            # not an earlier missing-config failure.
+            (Path(home)/"config.json").write_text(json.dumps({
+                "token":"fixture-only-"+"x"*32,"sources":[]}),encoding="utf-8")
             p=subprocess.run([sys.executable,"-B",str(ROOT/"command_center.py"),
                               "--home",home,"serve","--live"],capture_output=True,
                              text=True,timeout=10)
