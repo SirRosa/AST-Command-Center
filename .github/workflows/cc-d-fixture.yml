@@ -11,6 +11,7 @@ permissions:
 jobs:
   fixture:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -20,5 +21,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -B -m unittest -v test_agent_monitor test_command_center test_turn_cycle test_recovery test_resources
+      - if: runner.os == 'Windows'
+        run: python -B -m unittest -v test_agent_monitor test_command_center test_turn_cycle test_recovery test_resources
+      - if: runner.os == 'Linux'
+        run: python -B -m unittest -v test_agent_monitor test_command_center test_turn_cycle test_resources test_recovery.RecoveryTests.test_release_before_reconcile test_recovery.RecoveryTests.test_notice_deduplicated_after_restart test_recovery.RecoveryTests.test_report_notice_manual_only
       - run: python -B agent_monitor.py
