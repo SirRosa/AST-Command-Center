@@ -178,7 +178,10 @@ class ChromePanelFormTests(unittest.TestCase):
         js="""(() => {
             const action=%s, fields=%s;
             const form=[...document.forms].find(f=>f.elements.namedItem("action")?.value===action);
-            if(!form || form.method!=="post" || new URL(form.action).pathname!=="/") return false;
+            // Hidden input named "action" shadows HTMLFormElement.action.
+            if(!form || form.method!=="post") return false;
+            const destination=new URL(form.getAttribute("action"),location.href);
+            if(destination.origin!==location.origin || destination.pathname!=="/" || destination.search) return false;
             for(const [name,value] of Object.entries(fields)) {
                 const input=form.elements.namedItem(name);
                 if(!input) return false;
