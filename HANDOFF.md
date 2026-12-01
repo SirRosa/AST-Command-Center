@@ -1,3 +1,8 @@
+# HANDOFF — CC-2 DEC-012
+T03 actual background MV3 one-way transport corroborated by conductor (actual ReMCP 15732, exact nonce/receipt/ACK); D2 independent acceptance pending. See DEC-012 and PROGRESS.md for pins. A3 owns reverse and narrow target binding; C2 offline minimal bridge plus R reverse sender; D2 independent verifier. Existing branches retained; new C2 integration branch work/cc-c2-mv3-integration. DEC-011B autonomy applies; no repeat of T03 forward, no extra infrastructure, no production/PWG, no automated output extraction/bypass. Roundtrip NOT_RUN, autonomous readiness UNKNOWN_BLOCKED, MANUAL_ONLY. Noncritical work deferred. Earlier handoffs below historical.
+
+---
+
 # HANDOFF — aktualizacja DEC-011B
 
 Dyrygent CC-2 pozostaje właścicielem. Najnowsza decyzja użytkownika: autonomiczne izolowane testy bez powtarzanych zgód organizacyjnych. Obowiązują DEC-011B w tasks/CC-DEC-011.md, sekcja Autonomia wykonawcza w AGENTS.md i §7 CONDUCTORS.md. A3=S, C2=R, D2 niezależny odbiór. A3 i C2 samodzielnie realizują T01 w obu kierunkach w bezpiecznym zakresie, jeśli dokładne cele, stan rozmów i rzeczywisty dostęp są potwierdzone. D2 sprawdza dowody po próbie. Wymagania rzeczywistej autoryzacji narzędzi, ochrony współdzielonych zasobów, zakazu fizycznego inputu, prywatnych API, odczytu odpowiedzi/historii i obchodzenia zabezpieczeń pozostają. Brak ręcznego relay. Transport NOT_RUN; MANUAL_ONLY; nie rozwijać funkcji pobocznych. Poprzednie wpisy poniżej są historyczne w zakresie zastąpionych wymogów organizacyjnych.
