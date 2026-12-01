@@ -1,0 +1,16 @@
+{
+  "project_id": "CC-DEC012-REGISTERED-P05",
+  "task_id": "P05",
+  "event_id": "cc-reg-p05-reply",
+  "correlation_id": "cc-reg-p05-reply-turn",
+  "sender": "CC-3",
+  "recipient": "CC-A3",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "a30eea392f31f641d18bd9076fa815605e151a4a",
+    "path": "tests/cc-dec012-reg-p05/reply.md"
+  },
+  "receipt_source": "NEW_CHAT_INPUT",
+  "manual_relay": false,
+  "attempt": 1
+}
