@@ -25,3 +25,12 @@ CC-A2 may prepare the isolated panel after operator identifies the sandbox; oper
 If local panel cannot be safely provisioned or the operator does not confirm the sandbox, keep statuses NOT_RUN/UNKNOWN/MANUAL_ONLY. Do not wait passively in a turn. No actual send by CC-A2, no automatic browser input. The verified port from DEC-002 remains fixture-only. Manual acceptance/receipt and independent real readiness are separate metrics.
 
 Rollback: close only the isolated panel; keep evidence local, no credentials or private URL publication. Existing production panel, legacy POC, main, integration and PWG unchanged.
+
+
+## Operator handoff — sandbox confirmed, 2026-12-01
+
+Two dedicated tabs confirmed by operator. Read-only ReMCP diagnostic returns CDP unavailable, candidate_pages=0. Top-level window inventory filtered for sandbox titles yielded no exact sandbox window; native accessibility cannot safely target background chat documents using current connection. No content/response/history read, no desktop takeover. REAL_READINESS UNKNOWN; BUSY/idle control comparison NOT_RUN. Do not equate operator confirmation with automated READY.
+
+Windows isolated one-shot wrapper `tests/cc-a2/ref03/operator_reference.py` at 532c1dbb47f4a06f633869bea857823031f3368b uses the unchanged pinned Queue and panel, verifies source blob hashes and initial reference branch SHA, exact agent/event allowlist, one reservation even after NOT_SENT, pause after finish, no background polling, no browser automation, ephemeral loopback port, 900 s maximum lifetime. On expiry recover marks interrupted claim UNCERTAIN. Source fetch succeeded; startup printed PAUSED MANUAL_ONLY cap=1; PID 9344, endpoint http://127.0.0.1:62848/ in this run. Operator registers the two private URLs locally, polls explicitly, manually sends at most one exact event; no second attempt. Pending operator action, not PASS of manual cycle or receipt. Do not restart same run if expired. No existing profile or production state changed.
+
+Resource requirement raised by operator: avoid permanent one-tab-per-agent design. Recommend bounded reusable active-tab pool, close/discard only positively quiescent conversations; never infer completion from tab closure; reopening invalidates old generation and requires fresh readiness. Verify active generation, resume and actual memory/CPU impact separately before adoption. Not yet implemented or accepted, no modification to other agents' scopes.
