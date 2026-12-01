@@ -1,0 +1,3 @@
+# CC-A2 DEC-010 — GENERATION_CUTOVER (implementation checkpoint)
+
+Baseline `8f8dda2aba9558644bc7d338d047e9d49a9b54e6`, decision [CC-DEC-010](CC-DEC-010.md). Managed fixture-only handoff hooks in existing lifecycle/ingress; explicit managed_fixture=True, paused closed gate, exact admitted releasing checkpoint and settled attempt, atomic generation/route/grant/epoch switch. New gate remains closed. Fresh current approved grants for all project agents before reopening. Resume stays denied; actual managed dispatch, real routes/migration, deployment, P01 and PWG unchanged. Local slots unused. Windows targeted tests submitted; final verification pending. No claim of PASS before actual CI.
