@@ -1,0 +1,221 @@
+"""Metadata-only, fixture-scoped monitor. No live adapter is enabled."""
+from dataclasses import dataclass
+import json
+import math
+import time
+from typing import Callable, Protocol
+
+from command_center import Queue
+
+
+@dataclass(frozen=True)
+class Target:
+    project: str
+    agent: str
+    url: str
+
+
+@dataclass(frozen=True)
+class Observation:
+    target: Target
+    state: str
+    observed_at: float  # same monotonic clock as Monitor
+    generation: str    # opaque identity of observed conversation instance
+    identity_verified: bool = False
+    turn_inactive: bool = False
+    send_enabled: bool = False
+    service_unrestricted: bool = False
+
+
+@dataclass(frozen=True)
+class Delivery:
+    target: Target
+    generation: str
+    outcome: str
+    verified: bool = False  # confirmed receipt or positive proof of no effect
+
+
+class Adapter(Protocol):
+    def observe(self, target: Target) -> Observation: ...
+    def deliver(self, claim: dict, observation: Observation,
+                authorize: Callable[[], bool]) -> Delivery:
+        """Independently recheck UI readiness/identity at the send boundary.
+        Invoke authorize exactly once immediately before any side effect.
+        Do not send if false; UNCERTAIN if effect cannot be excluded.
+        Never derive SENT from a click alone.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class Tick:
+    status: str
+    event_id: str | None = None
+
+
+class Monitor:
+    """One loop for all agents; Queue remains sole durable authority.
+
+    Exclusive operator recovery uses Queue.recover(), not automatic recovery
+    on creation (which could race an active dispatcher).
+    """
+    def __init__(self, queue: Queue, adapter: Adapter | None = None, *,
+                 fixture: bool = False, max_age: float = 5.0,
+                 max_deliveries: int | None = None, clock=time.monotonic):
+        if not math.isfinite(max_age) or max_age <= 0:
+            raise ValueError("invalid observation age")
+        if max_deliveries is not None and (type(max_deliveries) is not int or max_deliveries <= 0):
+            raise ValueError("invalid delivery cap")
+        self.queue = queue
+        self.adapter = adapter
+        self.fixture = fixture is True
+        self.max_age = max_age
+        self.max_deliveries = max_deliveries
+        self.clock = clock
+
+    def _ready(self, obs, target, started):
+        now = self.clock()
+        return (isinstance(obs, Observation) and obs.target == target
+                and obs.state == "READY" and isinstance(obs.generation, str)
+                and bool(obs.generation)
+                and type(obs.observed_at) in (float, int)
+                and math.isfinite(obs.observed_at)
+                and started <= obs.observed_at <= now
+                and now - obs.observed_at <= self.max_age
+                and all(flag is True for flag in (
+                    obs.identity_verified, obs.turn_inactive,
+                    obs.send_enabled, obs.service_unrestricted)))
+
+    def _observe(self, target):
+        started = self.clock()
+        try:
+            obs = self.adapter.observe(target)
+        except Exception:
+            return None, started
+        return (obs if self._ready(obs, target, started) else None), started
+
+    def _candidates(self):
+        # Read-only eligibility snapshot; Queue.claim remains authoritative.
+        with self.queue.db() as c:
+            if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0] != "0":
+                return None
+            if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone():
+                return []
+            rows = c.execute("""SELECT e.id,e.project,e.recipient,a.url
+                FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id
+                WHERE e.state='QUEUED' AND a.state='IDLE' AND a.correlation IS NULL
+                AND a.url LIKE 'http://127.0.0.1:%/fixture/%' AND e.retry_after<=?
+                AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=e.project)
+                AND NOT EXISTS (SELECT 1 FROM resource_requirements r JOIN resource_locks l
+                    ON l.resource=r.resource WHERE r.project=e.project AND r.agent=e.recipient)
+                ORDER BY e.seq""", (time.time(),))
+            seen = set()
+            candidates = []
+            for row in rows:
+                target = Target(row["project"], row["recipient"], row["url"])
+                if target not in seen:
+                    seen.add(target)
+                    candidates.append((row["id"], target))
+            return candidates
+
+    def _lease_valid(self, claim, target):
+        with self.queue.db() as c:
+            if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0] != "0":
+                return False
+            if c.execute("SELECT 1 FROM project_pauses WHERE project=?", (target.project,)).fetchone():
+                return False
+            row = c.execute("SELECT * FROM events WHERE id=?", (claim["event_id"],)).fetchone()
+            if (row is None or row["state"] != "DISPATCHING"
+                    or row["lease"] != claim["lease"] or row["project"] != target.project
+                    or row["recipient"] != target.agent or claim["url"] != target.url
+                    or claim["project"] != target.project):
+                return False
+            agent = c.execute("SELECT * FROM agents WHERE project=? AND id=?",
+                              (target.project, target.agent)).fetchone()
+            corr = json.loads(row["body"])["correlation_id"]
+            if (agent is None or agent["url"] != target.url or agent["state"] != "DISPATCHING"
+                    or agent["correlation"] != corr or self.queue.released_after_claim(c, row)):
+                return False
+            if c.execute("""SELECT 1 FROM resource_requirements r
+                    WHERE r.project=? AND r.agent=? AND NOT EXISTS (
+                    SELECT 1 FROM resource_locks l WHERE l.resource=r.resource
+                    AND l.project=r.project AND l.agent=r.agent AND l.correlation=?)""",
+                         (target.project, target.agent, corr)).fetchone():
+                return False
+            return True
+
+    def _finish(self, claim, outcome, reason=None):
+        try:
+            self.queue.finish(claim["event_id"], claim["lease"], outcome, reason)
+        except ValueError:
+            return Tick("RECONCILE_REQUIRED", claim["event_id"])
+        with self.queue.db() as c:
+            state = c.execute("SELECT state FROM events WHERE id=?", (claim["event_id"],)).fetchone()
+        return Tick(state["state"], claim["event_id"])
+
+    def _dispatch(self, claim, target, first):
+        second, started = self._observe(target)
+        if (second is None or second.generation != first.generation
+                or not self._lease_valid(claim, target)
+                or not self._ready(second, target, started)):
+            return self._finish(claim, "NOT_SENT", "STATE_CHANGED")
+        called = False
+        authorized = False
+
+        def authorize():
+            nonlocal called, authorized
+            if called:
+                return False
+            called = True
+            authorized = (self._ready(second, target, started)
+                          and self._lease_valid(claim, target)
+                          and self._ready(second, target, started))
+            return authorized
+
+        try:
+            result = self.adapter.deliver(dict(claim), second, authorize)
+        except Exception:
+            return self._finish(claim, "UNCERTAIN", "TRANSPORT_ERROR")
+
+        if (not isinstance(result, Delivery) or result.target != target
+                or result.generation != second.generation or result.verified is not True):
+            return self._finish(claim, "UNCERTAIN", "TRANSPORT_RESULT")
+        if result.outcome == "SENT" and authorized:
+            return self._finish(claim, "SENT")
+        if result.outcome == "NOT_SENT":
+            return self._finish(claim, "NOT_SENT", "STATE_CHANGED" if not authorized else None)
+        return self._finish(claim, "UNCERTAIN", "TRANSPORT_RESULT")
+
+    def tick(self):
+        if not self.fixture or self.adapter is None:
+            return Tick("MANUAL_ONLY")
+        candidates = self._candidates()
+        if candidates is None:
+            return Tick("PAUSED")
+        for event_id, target in candidates:
+            first, started = self._observe(target)
+            if first is None or not self._ready(first, target, started):
+                continue
+            claim = self.queue.claim(fixture=True, available={target.url},
+                                     max_deliveries=self.max_deliveries, event_id=event_id)
+            if claim is None:
+                continue
+            return self._dispatch(claim, target, first)
+        return Tick("WAITING")
+
+    def run(self, stop, interval=2.0):
+        """One interruptible loop; caller owns process lifecycle and recovery."""
+        if not math.isfinite(interval) or interval <= 0:
+            raise ValueError("invalid interval")
+        if not self.fixture or self.adapter is None:
+            return Tick("MANUAL_ONLY")
+        while not stop.is_set():
+            result = self.tick()
+            if result.status == "RECONCILE_REQUIRED":
+                return result
+            stop.wait(interval)
+        return Tick("STOPPED")
+
+
+if __name__ == "__main__":
+    print(json.dumps({"status": "MANUAL_ONLY"}))
