@@ -32,7 +32,7 @@ def git_env():
            if not k.upper().startswith(("GIT_", "GH_", "GITHUB_", "PYTHON"))}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="file",
-               PYTHONDONTWRITEBYTECODE="1")
+               GIT_OPTIONAL_LOCKS="0", PYTHONDONTWRITEBYTECODE="1")
     return env
 
 
@@ -83,13 +83,15 @@ def write_fixture_event(repo, doc, name, sender, recipient, correlation, kind, r
 CHILD = r"""
 import sys
 from pathlib import Path
-code,root,port,mode,*args=sys.argv[1:]
+code,root,run_id,port,mode,*args=sys.argv[1:]
 root=Path(root).resolve()
 home=root/"operator"
 checkout=root/"source"
 origin=root/"origin"
-assert (root/"cc-smoke.marker").read_text(encoding="ascii")=="DEC-007-FIXTURE"
-assert home.is_dir() and checkout.is_dir() and origin.is_dir()
+if not (root.name.startswith("cc-dec007-smoke-"+run_id+"-")
+        and (root/"cc-smoke.marker").read_text(encoding="ascii")=="DEC-007-FIXTURE:"+run_id
+        and home.is_dir() and checkout.is_dir() and origin.is_dir()):
+    raise SystemExit(2)
 sys.path.insert(0,code)
 import command_center as cc
 import agent_control as ac
@@ -121,7 +123,7 @@ with patch.object(cc,"git",side_effect=fixture_git):
 """
 
 
-def run(code_root,root):
+def run(code_root,root,run_id):
     global STAGE
     sys.path.insert(0,str(code_root))
     import command_center as cc
@@ -160,6 +162,7 @@ def run(code_root,root):
         with make_server(op,0) as server:
             port=server.server_port
             need(port not in (8765,8876))
+            print(json.dumps({"phase":"FIXTURE_PORT","run_id":run_id,"port":port}),flush=True)
             routes={a:f"http://127.0.0.1:{port}/fixture/{a.lower()}" for a in ("C","W","X")}
             for p,a in ((PROJECT,"C"),(PROJECT,"W"),(OTHER,"X")):
                 q.register(p,a,routes[a],fixture=True)
@@ -191,7 +194,7 @@ def run(code_root,root):
             def cli(actor,args,expected,*,mode="fixture"):
                 with credential_files[actor].open("rb") as secret:
                     proc=subprocess.run([sys.executable,"-I","-B","-c",CHILD,
-                       str(code_root),str(root),str(port),mode,*args],
+                       str(code_root),str(root),run_id,str(port),mode,*args],
                        stdin=secret,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                        env=git_env(),timeout=60)
                 # Raw stdout/stderr are never displayed or persisted, even on failure.
@@ -295,11 +298,13 @@ def run(code_root,root):
                               (f"http://127.0.0.1:{port}/fixture/w-stale",PROJECT))
                 cli("W",["status"],"REJECTED")
                 cli("W",["telemetry-status"],"REJECTED")
+                cli("W",["telemetry-report","--sequence","3","--metric","tool_calls=4:PARTIAL"],"REJECTED")
                 atomic_policy(home,[g for g in grants if g["agent"]!="C"])
                 cli("C",["status"],"REJECTED")
                 need(t.snapshot(PROJECT,"W","G-W")["metrics"]["tool_calls"]["sources"]["AGENT_REPORT"]["value"]==3)
                 need(q.state()["paused"] and not q.state()["resource_locks"])
                 need(state("task")==state("report")=="DELIVERED")
+                need(len(q.state()["events"])==2)
                 mark("SCOPE_STALE_ROUTE_REVOCATION_DENIED")
             finally:
                 # Best effort each cleanup action even if another fails.
@@ -314,7 +319,8 @@ def run(code_root,root):
                     finally:
                         for path in credential_files.values():
                             path.unlink(missing_ok=True)
-            mark("REVOKED_STOPPED_CREDENTIALS_REMOVED")
+        need(server.socket.fileno()==-1)
+        mark("REVOKED_STOPPED_CREDENTIALS_REMOVED")
 
 
 def main():
@@ -324,30 +330,38 @@ def main():
     parser.add_argument("--expected-commit",required=True)
     parser.add_argument("--authorize-fixture-run",action="store_true")
     args=parser.parse_args()
+    run_id=secrets.token_hex(8)
     try:
         need(os.name=="nt" and args.authorize_fixture_run)
         need(sys.version_info[:2]==(3,11))
         code_root=args.code_root.resolve(strict=True)
         need(HEX.fullmatch(args.expected_commit) is not None)
+        need(Path(git(code_root,"rev-parse","--show-toplevel")).resolve()==code_root)
         need(git(code_root,"rev-parse","HEAD")==args.expected_commit)
         need(not git(code_root,"status","--porcelain","--untracked-files=all"))
-        need(all((code_root/p).is_file() for p in ("agent_control.py","telemetry_reporting.py",
-              "context_telemetry.py","chat_lifecycle.py","command_center.py","operator_panel.py")))
+        required=("agent_control.py","telemetry_reporting.py","context_telemetry.py",
+                  "chat_lifecycle.py","command_center.py","operator_panel.py","cc_requests.py")
+        need(all((code_root/p).is_file() for p in required))
+        need(set(git(code_root,"ls-files","--",*required).splitlines())==set(required))
         mark("PINNED_CLEAN_WINDOWS_CHECKOUT")
-        with tempfile.TemporaryDirectory(prefix="cc-dec007-smoke-") as directory:
+        # A nonsecret recovery handle, emitted before allocation, lets the
+        # operator identify only this run's temp directory after interruption.
+        print(json.dumps({"phase":"START","run_id":run_id,"pid":os.getpid()}),flush=True)
+        with tempfile.TemporaryDirectory(prefix="cc-dec007-smoke-"+run_id+"-") as directory:
             root=Path(directory).resolve()
-            (root/"cc-smoke.marker").write_text("DEC-007-FIXTURE",encoding="ascii")
-            run(code_root,root)
+            (root/"cc-smoke.marker").write_text("DEC-007-FIXTURE:"+run_id,encoding="ascii")
+            os.environ["LOCALAPPDATA"]=str(root/"localappdata")
+            run(code_root,root,run_id)
         need(not root.exists())
         mark("TEMP_ROOT_REMOVED")
-        print(json.dumps(dict(result="PASS_SCOPED_FIXTURE",tested_sha=args.expected_commit,
+        print(json.dumps(dict(result="PASS_SCOPED_FIXTURE",run_id=run_id,tested_sha=args.expected_commit,
              checks=STEPS,real_readiness="UNKNOWN",real_transport="NOT_RUN",
              real_calibration="NOT_RUN",cleanup="PASS"),sort_keys=True))
         return 0
     except Exception as exc:
         # Fixed stage and exception class only; do not dump secrets, paths,
         # command lines, traceback, panel HTML or child output.
-        print(json.dumps(dict(result="FAIL_OR_BLOCKED",stage=STAGE,checks=STEPS,
+        print(json.dumps(dict(result="FAIL_OR_BLOCKED",run_id=run_id,stage=STAGE,checks=STEPS,
                               error_class=type(exc).__name__,cleanup="VERIFY_REQUIRED",
                               real_transport="NOT_RUN"),sort_keys=True))
         return 2
