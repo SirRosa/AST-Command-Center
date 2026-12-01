@@ -1,0 +1,41 @@
+{
+  "event_id": "v016-ba",
+  "correlation_id": "v016-ba-turn",
+  "event_commit": "baacdd3f38b0e2ba0afc073e673ecc87d48ae223",
+  "document_commit": "126b2fb288941b506505ea473942b01b0c16d567",
+  "prior_receipt": "f4f0e8c61b89269c7ff618e16d541eafcf6010f8",
+  "invocation": {
+    "tool": "ReMCP",
+    "pid": 16832,
+    "exit_code": 0,
+    "runtime_ms": 85416
+  },
+  "observed": {
+    "scope": "ISOLATED_SAME_WINDOW_AB",
+    "prompt_sha256": "ab1c40cca7a121812b491f14be48eef4e63b79ea875fe68264fc09f13e5eaf6c",
+    "input_status": "NOT_INVOKED",
+    "queue_state": "QUEUED",
+    "diagnostics": {
+      "stage": "WAIT_BINDING",
+      "observation": "NO_BROKER_CONTACT",
+      "contacts": 0,
+      "polls": 0,
+      "taken": false,
+      "authorization_called": false,
+      "authorization_granted": null,
+      "result_received": false,
+      "transport_result": null
+    },
+    "persisted_event_state": "QUEUED",
+    "claim_recorded": false,
+    "paused": true
+  },
+  "browser_observation": {
+    "pid": 21184,
+    "exit_code": 0,
+    "chrome_process_count": 0,
+    "chrome_main_window_count": 0
+  },
+  "receipt_verified": false,
+  "no_retry": true
+}
