@@ -1,0 +1,49 @@
+{
+  "project_id": "CC-DEC012-REGISTERED-P05",
+  "task_id": "P05",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "event_commit": "b6bcf6056f98b89b23ab0df7623853e5654d4a28",
+  "document_commit": "faea28b96da0385e8af36c0eec6ef5b926e2dd14",
+  "runner_commit": "ae670997ce1ea20fbedf7acf7a6d3552f248604a",
+  "attempt": 1,
+  "invocation": {
+    "tool": "ReMCP",
+    "pid": 21676,
+    "exit_code": 0,
+    "runtime_ms": 49607
+  },
+  "observed": {
+    "event_id": "cc-reg-p05-check",
+    "correlation_id": "cc-reg-p05-check-turn",
+    "direction": "sr",
+    "prompt_sha256": "6a624592ecbddc5a4b70b20c30d8f4a4aeadf0f057d1ed5f0227868c7c1ed1e0",
+    "scope": "ISOLATED_LIVE_BROWSER_TEST",
+    "queue_state": "UNCERTAIN",
+    "input_status": "INPUT_ACTION_CONFIRMED",
+    "reason": "TRANSPORT_RESULT",
+    "diagnostics": {
+      "stage": "RESULT_RECEIVED",
+      "observation": "BINDING_OBSERVED",
+      "contacts": 2,
+      "polls": 2,
+      "taken": true,
+      "authorization_called": true,
+      "authorization_granted": true,
+      "result_received": true,
+      "transport_result": {
+        "background": true,
+        "compositionAttempted": true,
+        "reason": "SEND_CLICK_RETURNED",
+        "sendInvoked": true,
+        "status": "INPUT_ACTION_CONFIRMED"
+      }
+    },
+    "paused": true,
+    "persisted_event_state": "UNCERTAIN",
+    "claim_recorded": true
+  },
+  "receipt_verified": false,
+  "no_retry": true,
+  "limitation": "Confirmed Send click in background, not independent receiver proof."
+}
