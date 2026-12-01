@@ -25,6 +25,23 @@ async function inject(g,phase,prompt="",deadline=g.until){
  if(a.length!==1||a[0].frameId!==0||!a[0].documentId||(g.doc&&g.doc!==a[0].documentId))throw Error("DOCUMENT_CHANGED");
  return {doc:a[0].documentId,result:a[0].result};
 }
+// Capture is a separate, explicit local enrollment request. Never send or
+// admit a chat from a captured URL; the caller must verify logical identity.
+async function tryCapture(tab){
+ if(!Number.isInteger(tab.id)||!tab.active||!matchesText(tab.url,ROUTE)||tab.discarded||tab.pendingUrl||tab.status!=="complete")return false;
+ let offer;
+ try{offer=(await rpc("/capture_request",{})).capture;}catch(_){return false;}
+ if(!offer)return false;
+ try{
+  if(!matchesText(offer.ticket,HEX)||!matchesText(offer.project,ID)||!matchesText(offer.agent,ID))throw Error("INVALID_CAPTURE_OFFER");
+  const fresh=await chrome.tabs.get(tab.id);
+  if(!fresh.active||!tabMatches(fresh,{tabId:tab.id,route:tab.url}))throw Error("CAPTURE_TARGET_CHANGED");
+  const answer=await rpc("/capture",{ticket:offer.ticket,route:tab.url});
+  if(answer.accepted!==true)throw Error("CAPTURE_NOT_ACKNOWLEDGED");
+  await badge(tab.id,"BIND","Address captured for "+offer.project+"/"+offer.agent+"; identity confirmation required; no send");
+ }catch(_){await badge(tab.id,"ERR","Address capture rejected; no registration or send");}
+ return true;
+}
 function selectedGrant(gs,route){
  const matches=gs.filter(g=>validGrant(g)&&g.route===route);
  return matches.length===1?matches[0]:null;
@@ -35,6 +52,7 @@ chrome.runtime.onInstalled.addListener(()=>void ensureAlarm());
 chrome.action.onClicked.addListener(async tab=>{
  if(busy){await badge(tab.id,"BUSY","Command Center operation in progress");return;}busy=true;
  try{
+  if(await tryCapture(tab))return;
   let gs=(await getGrants()).filter(validGrant);
   const old=gs.find(g=>g.tabId===tab.id);
   if(old){await save(gs.filter(g=>g.tabId!==tab.id));await badge(tab.id,"OFF","Grant removed; click to grant again");return;}
