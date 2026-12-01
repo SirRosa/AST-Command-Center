@@ -192,9 +192,14 @@ def related(c,project,agent):
             yield row,event
 
 
-def safe_boundary(c,project,agent):
-    from generation_ingress import deny_managed
-    deny_managed(c,project)
+def safe_boundary(c,project,agent,*,managed_fixture=False,request_id=None):
+    from generation_ingress import managed
+    if managed(c,project):
+        cc.require(managed_fixture is True,"explicit managed fixture handoff required")
+        from generation_cutover import boundary
+        boundary(c,project,request_id)
+    else:
+        cc.require(managed_fixture is False,"managed fixture handoff requires managed project")
     cc.require(c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1",
                "global pause required")
     a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
@@ -370,19 +375,24 @@ class ChatLifecycle:
                 activated_seq=watermark(c))
 
     def prepare(self,sources,*,project,agent,request_id,generation,predecessor,role,label,
-                bootstrap,checkpoint):
+                bootstrap,checkpoint,managed_fixture=False):
         """Verify and record immutable intent. Does not create or route a chat."""
         d,event=verify(sources,project=project,agent=agent,request_id=request_id,generation=generation,
                        predecessor=predecessor,role=role,label=label,bootstrap=bootstrap,checkpoint=checkpoint)
         cc.require(event is not None,"successor checkpoint required")
+        from generation_cutover import check_source,exact_checkpoint,record,bound
         with self.q.db() as c:
-            safe_boundary(c,project,agent)
+            safe_boundary(c,project,agent,managed_fixture=managed_fixture,request_id=request_id)
+            if managed_fixture:
+                check_source(c,project,sources)
             old=c.execute("SELECT * FROM cl_generations WHERE request_id=?",(request_id,)).fetchone()
             if old is not None:
                 cc.require(old["project"]==project and old["agent"]==agent and old["generation"]==generation
                            and old["predecessor"]==predecessor and old["manifest_digest"]==d
                            and old["bootstrap"]==canonical(bootstrap) and old["checkpoint"]==canonical(checkpoint),
                            "request collision")
+                if managed_fixture:
+                    bound(c,old,completed=old["state"]=="ACTIVE",allow_stale=old["state"]=="CANCELLED")
                 return public(old)
             previous,_=active(c,project,agent)
             cc.require(previous["generation"]==predecessor and previous["role"]==role,
@@ -392,18 +402,25 @@ class ChatLifecycle:
                        "generation collision")
             cc.require(not c.execute("SELECT 1 FROM cl_generations WHERE project=? AND agent=? AND state IN ('PREPARED','STAGED','UNCERTAIN')",
                                      (project,agent)).fetchone(),"handoff already pending")
-            return self._insert(c,project=project,agent=agent,request_id=request_id,generation=generation,
+            attempt=exact_checkpoint(c,previous,event,checkpoint) if managed_fixture else None
+            result=self._insert(c,project=project,agent=agent,request_id=request_id,generation=generation,
                 predecessor=predecessor,role=role,label=label,bootstrap=bootstrap,checkpoint=checkpoint,
                 manifest_digest=d,checkpoint_id=event["event_id"],checkpoint_seq=seq,route=None,
                 state="PREPARED",activated_seq=None)
+            if managed_fixture:
+                record(c,row_by_request(c,request_id),attempt)
+            return result
 
-    def stage(self,request_id,successor_url,*,operator_confirmed=False):
+    def stage(self,request_id,successor_url,*,operator_confirmed=False,managed_fixture=False):
         """Bind candidate digest only. Queue still routes to predecessor."""
         cc.require(operator_confirmed is True,"explicit operator authorization required")
         new=route_digest(fixture_url(successor_url))
         with self.q.db() as c:
             row=row_by_request(c,request_id)
-            safe_boundary(c,row["project"],row["agent"])
+            safe_boundary(c,row["project"],row["agent"],managed_fixture=managed_fixture,request_id=request_id)
+            if managed_fixture:
+                from generation_cutover import bound
+                bound(c,row)
             previous,_=active(c,row["project"],row["agent"])
             cc.require(previous["generation"]==row["predecessor"],"predecessor changed")
             if row["state"]=="STAGED":
@@ -415,7 +432,7 @@ class ChatLifecycle:
                       (new,time.time(),request_id))
             return public(row_by_request(c,request_id))
 
-    def activate(self,sources,request_id,successor_url,approval):
+    def activate(self,sources,request_id,successor_url,approval,*,managed_fixture=False):
         """Fixture cutover: all writes commit or rollback in one Queue.db().
         Never automatically unpause; never create a new logical agent row.
         """
@@ -436,7 +453,11 @@ class ChatLifecycle:
         with self.q.db() as c:
             current=row_by_request(c,request_id)
             cc.require(dict(current)==row,"request changed during verification")
-            a=safe_boundary(c,row["project"],row["agent"])
+            a=safe_boundary(c,row["project"],row["agent"],managed_fixture=managed_fixture,request_id=request_id)
+            if managed_fixture:
+                from generation_cutover import check_source,exact_checkpoint,bound,commit_fence
+                check_source(c,row["project"],sources)
+                bound(c,current,completed=row["state"]=="ACTIVE")
             cc.require(event is not None and row["manifest_digest"]==d
                        and approval.bootstrap_digest==d and approval.checkpoint_id==event["event_id"]
                        and approval.predecessor==row["predecessor"]
@@ -454,6 +475,9 @@ class ChatLifecycle:
                        "predecessor binding changed")
             cc.require(check_checkpoint(c,previous,event)==row["checkpoint_seq"],"checkpoint changed")
             cc.require(not c.execute("SELECT 1 FROM agents WHERE url=?",(successor_url,)).fetchone(),"candidate route registered elsewhere")
+            if managed_fixture:
+                attempt=exact_checkpoint(c,previous,event,json.loads(row["checkpoint"]))
+                commit_fence(c,current,attempt)
             invalidate_resumes(c,row["project"],row["agent"])
             c.execute("UPDATE cl_generations SET state='RETIRED',changed=? WHERE generation=?",
                       (time.time(),previous["generation"]))
@@ -468,21 +492,27 @@ class ChatLifecycle:
                        "generation invariant")
             return public(row_by_request(c,request_id))
 
-    def mark_uncertain(self,request_id):
+    def mark_uncertain(self,request_id,*,managed_fixture=False):
         """Trusted operator marks uncertain external fixture preparation.
         No routing mutation; resolver fails closed while pending UNCERTAIN.
         """
         with self.q.db() as c:
             row=row_by_request(c,request_id)
-            from generation_ingress import deny_managed
-            deny_managed(c,row["project"])
+            from generation_ingress import managed
+            if managed(c,row["project"]):
+                cc.require(managed_fixture is True,"explicit managed fixture handoff required")
+                from generation_cutover import boundary,bound
+                boundary(c,row["project"],request_id)
+                bound(c,row,allow_stale=True)
+            else:
+                cc.require(managed_fixture is False,"managed fixture handoff requires managed project")
             cc.require(row["state"] in PENDING,"request already settled")
             c.execute("UPDATE settings SET value='1' WHERE key='paused'")
             c.execute("UPDATE cl_generations SET state='UNCERTAIN',changed=? WHERE request_id=?",
                       (time.time(),request_id))
             return public(row_by_request(c,request_id))
 
-    def cancel(self,request_id,*,operator_confirmed_no_external_effect=False):
+    def cancel(self,request_id,*,operator_confirmed_no_external_effect=False,managed_fixture=False):
         """Only cancel an unactivated request after operator reconciliation.
         Staged route digest and generation/request tombstones never recycled.
         An ACTIVE route cannot be rolled back to its retired predecessor.
@@ -490,7 +520,10 @@ class ChatLifecycle:
         cc.require(operator_confirmed_no_external_effect is True,"explicit reconciliation required")
         with self.q.db() as c:
             row=row_by_request(c,request_id)
-            safe_boundary(c,row["project"],row["agent"])
+            safe_boundary(c,row["project"],row["agent"],managed_fixture=managed_fixture,request_id=request_id)
+            if managed_fixture:
+                from generation_cutover import bound
+                bound(c,row,allow_stale=True)
             cc.require(row["state"] in (*PENDING,"CANCELLED"),"cannot cancel committed handoff")
             previous=c.execute("SELECT * FROM cl_generations WHERE generation=? AND project=? AND agent=? AND state='ACTIVE'",
                                (row["predecessor"],row["project"],row["agent"])).fetchone()

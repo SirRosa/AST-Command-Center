@@ -75,7 +75,7 @@ def source_digest(source):
     return digest(source)
 
 
-def fixture_boundary(c,project):
+def fixture_boundary(c,project,*,allowed_handoff=None):
     from chat_lifecycle import fixture_url
     paused(c)
     agents=c.execute("SELECT * FROM agents WHERE project=?",(project,)).fetchall()
@@ -90,7 +90,8 @@ def fixture_boundary(c,project):
                "unsettled resource")
     if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone():
         cc.require(not c.execute("""SELECT 1 FROM cl_generations WHERE project=?
-            AND state IN ('PREPARED','STAGED','UNCERTAIN')""",(project,)).fetchone(),"unsettled handoff")
+            AND state IN ('PREPARED','STAGED','UNCERTAIN')
+            AND (? IS NULL OR request_id!=?)""",(project,allowed_handoff,allowed_handoff)).fetchone(),"unsettled handoff")
     if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cc_resume_intents'").fetchone():
         cc.require(not c.execute("""SELECT 1 FROM cc_resume_intents WHERE project=?
             AND state IN ('PENDING_APPROVAL','PROMOTED','UNCERTAIN')""",(project,)).fetchone(),"unsettled resume")
@@ -166,6 +167,9 @@ def open_fixture(q,project,*,operator_confirmed=False):
             WHERE project=? AND epoch=? AND revoked=0""",(project,p["epoch"])).fetchone(),
             "no approved current grant")
         c.execute("UPDATE gi_projects SET gate=1 WHERE project=?",(project,))
+        if p["mode"]=="FIXTURE_TURN_BINDING":
+            from generation_cutover import require_fresh_grants
+            require_fresh_grants(q,c,project)
         return {"mode":p["mode"],"epoch":p["epoch"],"gate":"OPEN_ADMISSION_ONLY" if p["mode"]==MODE else "OPEN_FIXTURE_TURNS"}
 
 
@@ -179,7 +183,7 @@ def close_fixture(q,project,*,operator_confirmed=False):
         p=project_row(c,project)
         c.execute("UPDATE settings SET value='1' WHERE key='paused'")
         c.execute("UPDATE gi_projects SET gate=0,epoch=epoch+1 WHERE project=?",(project,))
-        return {"mode":MODE,"epoch":p["epoch"]+1,"gate":"CLOSED"}
+        return {"mode":p["mode"],"epoch":p["epoch"]+1,"gate":"CLOSED"}
 
 
 def revoke_grant(q,grant,*,operator_confirmed=False):
@@ -194,7 +198,7 @@ def revoke_grant(q,grant,*,operator_confirmed=False):
         c.execute("UPDATE gi_grants SET revoked=1 WHERE credential_id=?",(credential_id(grant),))
         c.execute("UPDATE settings SET value='1' WHERE key='paused'")
         c.execute("UPDATE gi_projects SET gate=0,epoch=epoch+1 WHERE project=?",(project,))
-        return {"mode":MODE,"epoch":p["epoch"]+1,"gate":"CLOSED"}
+        return {"mode":p["mode"],"epoch":p["epoch"]+1,"gate":"CLOSED"}
 
 
 def scoped_binding(c,grant,action):
