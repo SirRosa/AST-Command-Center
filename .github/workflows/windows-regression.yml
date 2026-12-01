@@ -1,0 +1,70 @@
+name: Windows Command Center regression
+on:
+  push:
+    branches: [main, integration/cc-mvp]
+  pull_request:
+    branches: [main, integration/cc-mvp]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify checkout
+        shell: pwsh
+        run: |
+          $actual = git rev-parse HEAD
+          Write-Host "TESTED_SHA=$actual"
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+      - name: Queue, panel, requests, monitor and recovery
+        run: python -B -m unittest -v test_command_center test_turn_cycle test_recovery test_resources test_operator_panel test_cc_requests test_agent_monitor test_desktop_control
+      - name: Existing HTTP and service-worker fixtures
+        shell: pwsh
+        run: |
+          python -B test_http_fixture.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B test_service_worker.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Combined bridge and resume regression on the same checkout
+        shell: pwsh
+        run: |
+          $env:CC_D_A2_PIN_DIR = (Get-Location).Path
+          $env:CC_D_C_PIN_DIR = (Get-Location).Path
+          python -B -m unittest -v test_monitor_bridge test_resume_bridge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: MV3 RPC and synthetic readiness
+        shell: pwsh
+        run: |
+          python -B tests/cc-a2/test_mv3_broker.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/cc-a2/test_readiness_probe.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch official Chrome for Testing (disposable runner only)
+        shell: pwsh
+        run: |
+          $catalog = Invoke-RestMethod 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json'
+          $download = $catalog.channels.Stable.downloads.chrome | Where-Object platform -eq 'win64'
+          if ($download.url -notmatch '^https://storage.googleapis.com/chrome-for-testing-public/[0-9.]+/win64/chrome-win64\.zip$') { throw 'Unexpected Chrome for Testing URL' }
+          $zip = Join-Path $env:RUNNER_TEMP 'cc-chrome.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'cc-cft'
+          Invoke-WebRequest $download.url -OutFile $zip
+          Expand-Archive $zip $dir
+          $exe = Join-Path $dir 'chrome-win64\chrome.exe'
+          if (!(Test-Path $exe)) { throw 'Chrome for Testing missing' }
+          "CC_A2_CHROME_FOR_TESTING=$exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Real isolated MV3 and end-to-end integration
+        shell: pwsh
+        run: |
+          python -B tests/cc-a2/test_mv3.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tests/cc-a2/test_full_integration.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
