@@ -38,7 +38,7 @@ def main():
               "--correlation-id","p01-turn1","--repository","SirRosa/AST-Command-Center",
               "--commit",PIN,"--path","tests/cc-c-pilot/p01/events/p01-task.json"]
         with (stage/"C.credential").open("rb") as secret:
-            p=subprocess.run([sys.executable,"-I","-B",str(code/"agent_control.py"),
+            p=subprocess.run([sys.executable,"-B",str(code/"agent_control.py"),
                     "--home",str(stage/"operator"),*args],stdin=secret,env=env,
                     capture_output=True,timeout=90)
         result=json.loads(p.stdout.decode("utf-8"))

@@ -64,6 +64,11 @@ def main():
         require(git(code,"rev-parse","HEAD")==BASE)
         require(Path(git(code,"rev-parse","--show-toplevel")).resolve()==code.resolve())
         require(not git(code,"status","--porcelain","--untracked-files=all"))
+        clean=env()
+        for k in list(os.environ):
+            if k.upper().startswith(("GIT_", "GH_", "GITHUB_", "PYTHON")):
+                del os.environ[k]
+        os.environ.update(clean)
         os.environ["LOCALAPPDATA"]=str(stage/"localappdata")
         sys.path.insert(0,str(code))
         from command_center import Queue, CHAT, fetch_source, read_source_event
@@ -119,7 +124,7 @@ def main():
         policy(home,[grant])
         # Actual scoped CLI read-only provisioning smoke. No task submission.
         with credential.open("rb") as secret:
-            p=subprocess.run([sys.executable,"-I","-B",str(code/"agent_control.py"),
+            p=subprocess.run([sys.executable,"-B",str(code/"agent_control.py"),
                               "--home",str(home),"status"],stdin=secret,env=env(),
                              capture_output=True,timeout=30)
         require(p.returncode==0 and not p.stderr.strip())
