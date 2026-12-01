@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "event_id": "p01-task",
+  "project_id": "CC-DEC009-P01",
+  "sender": "C",
+  "recipient": "W",
+  "type": "TASK_ASSIGNED",
+  "task_id": "P01",
+  "correlation_id": "p01-turn1",
+  "created_at": "2026-12-01T11:00:00Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "196ef5ba1f0331852c98871c3e03ec92bf1b8ceb",
+    "path": "tests/cc-c-pilot/p01/task.md"
+  },
+  "release_turn": false,
+  "release_correlation_id": null,
+  "requires_user": false
+}
