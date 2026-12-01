@@ -1,5 +1,5 @@
 """Metadata-only, fixture-scoped monitor. No live adapter is enabled."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 import time
@@ -12,7 +12,7 @@ from command_center import Queue
 class Target:
     project: str
     agent: str
-    url: str
+    url: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,8 @@ class Delivery:
     generation: str
     outcome: str
     verified: bool = False  # confirmed receipt or positive proof of no effect
+    event_id: str | None = None
+    lease: str | None = field(default=None, repr=False)
 
 
 class Adapter(Protocol):
@@ -161,15 +163,21 @@ class Monitor:
             return self._finish(claim, "NOT_SENT", "STATE_CHANGED")
         called = False
         authorized = False
+        duplicate_guard = False
 
         def authorize():
-            nonlocal called, authorized
+            nonlocal called, authorized, duplicate_guard
             if called:
+                duplicate_guard = True
                 return False
             called = True
-            authorized = (self._ready(second, target, started)
+            if not self._ready(second, target, started):
+                return False
+            # A fresh probe at the effect boundary, not a cached READY.
+            final, final_started = self._observe(target)
+            authorized = (final is not None and final.generation == second.generation
                           and self._lease_valid(claim, target)
-                          and self._ready(second, target, started))
+                          and self._ready(final, target, final_started))
             return authorized
 
         try:
@@ -178,7 +186,9 @@ class Monitor:
             return self._finish(claim, "UNCERTAIN", "TRANSPORT_ERROR")
 
         if (not isinstance(result, Delivery) or result.target != target
-                or result.generation != second.generation or result.verified is not True):
+                or result.generation != second.generation or result.verified is not True
+                or result.event_id != claim["event_id"] or result.lease != claim["lease"]
+                or duplicate_guard):
             return self._finish(claim, "UNCERTAIN", "TRANSPORT_RESULT")
         if result.outcome == "SENT" and authorized:
             return self._finish(claim, "SENT")
