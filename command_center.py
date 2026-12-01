@@ -77,7 +77,11 @@ class Queue:
             c.rollback(); raise
         finally: c.close()
     def recover(self):
+        from generation_ingress import managed
         with self.db() as c:
+            require(not any(managed(c,r["project"]) for r in c.execute(
+                "SELECT project FROM events WHERE state='DISPATCHING' UNION SELECT project FROM agents WHERE state='DISPATCHING'")),
+                "managed in-flight state requires operator recovery")
             c.execute("UPDATE agents SET state='UNCERTAIN' WHERE state='DISPATCHING'")
             c.execute("UPDATE events SET state='UNCERTAIN',detail='dispatcher restarted during delivery' WHERE state='DISPATCHING'")
             c.execute("UPDATE settings SET value='1' WHERE key='paused'")
@@ -85,6 +89,8 @@ class Queue:
         require(ID.fullmatch(project) and ID.fullmatch(agent), "invalid agent")
         require(CHAT.fullmatch(url) or (fixture and re.fullmatch(r"http://127\.0\.0\.1:\d+/fixture/[a-z0-9-]+",url)), "invalid URL")
         with self.db() as c:
+            from generation_ingress import deny_managed
+            deny_managed(c,project)
             old=c.execute("SELECT url,state FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
             if old:
                 require(old["url"]==url,"agent already registered with different URL")
@@ -107,22 +113,30 @@ class Queue:
     def release_resources(self,c,project,agent,correlation):
         c.execute("DELETE FROM resource_locks WHERE project=? AND agent=? AND correlation=?",(project,agent,correlation))
     def ingest(self,e,repo):
-        validate(e,repo); body=json.dumps(e,sort_keys=True,separators=(",",":")); digest=hashlib.sha256(body.encode()).hexdigest()
         with self.db() as c:
-            prev=c.execute("SELECT digest FROM events WHERE id=?",(e["event_id"],)).fetchone()
-            if prev:
-                require(prev["digest"]==digest,"event ID collision"); return False
-            sender=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["sender"])).fetchone()
-            target=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["recipient"])).fetchone()
-            require(sender is not None and target is not None,"unregistered agent")
-            released=release_correlation(e)
-            if released is not None and sender["state"]=="WORKING" and sender["correlation"]==released:
-                c.execute("UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?",(e["project_id"],e["sender"]))
-                self.release_resources(c,e["project_id"],e["sender"],released)
-            state="BLOCKED" if e["requires_user"] or e["type"]=="BLOCKED" else "RECORDED" if e["schema_version"]==2 and e["type"]=="TURN_RELEASED" else "QUEUED"
-            seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
-            c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
-            c.execute("INSERT INTO log(event,action) VALUES(?,?)",(e["event_id"],"ingest:"+state)); return True
+            return self._ingest_transaction(c,e,repo)
+    def _ingest_transaction(self,c,e,repo,*,proof=None):
+        # Trusted internal method: only ScopedQueue may supply pinned proof.
+        from generation_ingress import guard,check_duplicate,write_receipt
+        validate(e,repo); body=json.dumps(e,sort_keys=True,separators=(",",":")); digest=hashlib.sha256(body.encode()).hexdigest()
+        receipt=guard(c,e,repo,digest,proof)
+        prev=c.execute("SELECT digest,seq FROM events WHERE id=?",(e["event_id"],)).fetchone()
+        if prev:
+            require(prev["digest"]==digest,"event ID collision")
+            check_duplicate(c,e,receipt,prev)
+            return False
+        sender=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["sender"])).fetchone()
+        target=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["recipient"])).fetchone()
+        require(sender is not None and target is not None,"unregistered agent")
+        released=release_correlation(e)
+        if released is not None and sender["state"]=="WORKING" and sender["correlation"]==released:
+            c.execute("UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?",(e["project_id"],e["sender"]))
+            self.release_resources(c,e["project_id"],e["sender"],released)
+        state="BLOCKED" if e["requires_user"] or e["type"]=="BLOCKED" else "RECORDED" if e["schema_version"]==2 and e["type"]=="TURN_RELEASED" else "QUEUED"
+        seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
+        c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
+        write_receipt(c,receipt,seq)
+        c.execute("INSERT INTO log(event,action) VALUES(?,?)",(e["event_id"],"ingest:"+state)); return True
     def resume_targets(self):
         from cc_requests import resume_targets
         return resume_targets(self)
@@ -147,7 +161,9 @@ class Queue:
                 AND NOT EXISTS (SELECT 1 FROM resource_requirements r JOIN resource_locks l ON l.resource=r.resource WHERE r.project=e.project AND r.agent=e.recipient)
                 ORDER BY e.local_resume,e.seq""",(int(fixture),time.time())).fetchall()
             row=None
+            from generation_ingress import managed
             for candidate in rows:
+                if managed(c,candidate["project"]):continue
                 if available is not None and candidate["url"] not in available:continue
                 if candidate["local_resume"]:
                     from cc_requests import resume_claim_allowed
@@ -180,6 +196,8 @@ class Queue:
         with self.db() as c:
             row=c.execute("SELECT * FROM events WHERE id=?",(event,)).fetchone()
             require(row is not None and row["state"]=="DISPATCHING" and secrets.compare_digest(row["lease"],lease),"invalid lease")
+            from generation_ingress import deny_managed
+            deny_managed(c,row["project"])
             if row["local_resume"]:
                 from cc_requests import finish_resume
                 return finish_resume(self,c,row,outcome,reason)
@@ -201,6 +219,8 @@ class Queue:
             require(r is not None and r["state"]=="UNCERTAIN","event is not uncertain")
             a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(r["project"],r["recipient"])).fetchone()
             require(a is not None and a["state"]=="UNCERTAIN","agent is not uncertain")
+            from generation_ingress import deny_managed
+            deny_managed(c,r["project"])
             if r["local_resume"]:
                 from cc_requests import reconcile_resume
                 return reconcile_resume(self,c,r,outcome)
@@ -217,6 +237,8 @@ class Queue:
             result=[]
             for row in c.execute("SELECT id,state,body FROM events WHERE state IN ('BLOCKED','UNCERTAIN','QUEUED') ORDER BY seq"):
                 body=json.loads(row["body"])
+                from generation_ingress import managed
+                if managed(c,body["project_id"]):continue
                 kind=row["state"] if row["state"]!="QUEUED" else "REPORT_READY" if include_reports and body["type"]=="REPORT_READY" else None
                 if kind and not c.execute("SELECT 1 FROM notices WHERE event=? AND kind=?",(row["id"],kind)).fetchone():
                     result.append((row["id"],kind))
@@ -224,10 +246,11 @@ class Queue:
     def acknowledge_notice(self,event,kind):
         with self.db() as c:c.execute("INSERT OR IGNORE INTO notices VALUES(?,?)",(event,kind))
     def state(self):
+        from generation_ingress import managed
         with self.db() as c:
             return {"paused":c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1",
               "agents":[dict(x) for x in c.execute("SELECT project,id,state,correlation FROM agents ORDER BY project,id")],
-              "targets":[x["url"] for x in c.execute("SELECT url FROM agents WHERE state='IDLE'")],
+              "targets":[x["url"] for x in c.execute("SELECT project,url FROM agents WHERE state='IDLE'") if not managed(c,x["project"])],
               "paused_projects":[x[0] for x in c.execute("SELECT project FROM project_pauses ORDER BY project")],
               "resource_locks":[dict(x) for x in c.execute("SELECT * FROM resource_locks ORDER BY resource")],
               "events":[dict(x) for x in c.execute("SELECT id,project,recipient,state,detail FROM events ORDER BY seq DESC LIMIT 100")]}
@@ -284,18 +307,35 @@ def poll(q,source):
     context=fetch_source(source)
     path,repo,project,prefix,allowed,head=context
     files=git(path,"ls-tree","-r","--name-only",head,prefix+"/").splitlines()
-    events=[]; rejected=0; accepted=0; duplicate=0
+    events=[]; rejected=0; accepted=0; duplicate=0; admission_required=0
+    from generation_ingress import poll_observation
     for f in files:
         if not re.fullmatch(re.escape(prefix)+r"/[A-Za-z0-9._-]+\.json",f):continue
-        try:events.append(read_source_event(context,f))
+        try:
+            e=read_source_event(context,f)
+            events.append((e,f))
         except (ValueError,subprocess.SubprocessError,KeyError,TypeError):
             rejected+=1
-    for e in sorted(events,key=lambda e:(e["created_at"],e["event_id"])):
+    for e,f in sorted(events,key=lambda item:(item[0]["created_at"],item[0]["event_id"])):
         try:
-            if q.ingest(e,repo):accepted+=1
+            # Read-only discovery for managed projects. Legacy ingest still
+            # uses the central gate, even if opt-in races with this check.
+            with q.db() as c:
+                from generation_ingress import managed
+                if managed(c,project):
+                    # Only the already fetched immutable blob; no network here.
+                    observed=poll_observation(c,source,e,git(path,"rev-parse",head+":"+f))
+                else:observed=None
+            if observed=="admission_required":admission_required+=1
+            elif observed=="duplicates":duplicate+=1
+            elif q.ingest(e,repo):accepted+=1
             else:duplicate+=1
-        except ValueError:rejected+=1
-    return {"head":head,"accepted":accepted,"duplicates":duplicate,"rejected":rejected}
+        except (ValueError,subprocess.SubprocessError,KeyError,TypeError):rejected+=1
+    result={"head":head,"accepted":accepted,"duplicates":duplicate,"rejected":rejected}
+    with q.db() as c:
+        from generation_ingress import managed
+        if managed(c,project):result["admission_required"]=admission_required
+    return result
 
 def play_notices(q,voice_files,include_reports=False,player=None):
     if not voice_files:return

@@ -1,9 +1,9 @@
 name: Windows Command Center regression
 on:
   push:
-    branches: [main, integration/cc-mvp, integration/cc-dec-004, integration/cc-dec-005, integration/cc-dec-006]
+    branches: [main, integration/cc-mvp, integration/cc-dec-004, integration/cc-dec-005, integration/cc-dec-006, integration/cc-dec-008]
   pull_request:
-    branches: [main, integration/cc-mvp, integration/cc-dec-004, integration/cc-dec-005, integration/cc-dec-006]
+    branches: [main, integration/cc-mvp, integration/cc-dec-004, integration/cc-dec-005, integration/cc-dec-006, integration/cc-dec-008]
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,6 +31,8 @@ jobs:
         run: python -B -m unittest -v test_context_telemetry
       - name: Lifecycle and scoped telemetry reporting integration
         run: python -B -m unittest -v test_chat_lifecycle test_telemetry_reporting test_lifecycle_telemetry_integration
+      - name: Generation ingress and cross-component managed fences
+        run: python -B -m unittest -v test_generation_ingress test_ingress_surface_integration
       - name: Native Chrome operator forms
         run: python -B -m unittest -v test_operator_panel_chrome
       - name: Existing HTTP and service-worker fixtures
