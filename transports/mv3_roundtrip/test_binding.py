@@ -1,11 +1,10 @@
 """Targeted offline tests of the existing Queue schema and one-shot bridge.
 All URLs are synthetic; no actual ChatGPT request or Send is issued.
 """
-import hashlib, json, sqlite3, subprocess, sys, tempfile, unittest, urllib.request, urllib.error
+import sqlite3, sys, tempfile, unittest
 from pathlib import Path
-from unittest.mock import patch
-from bridge import PROJECT, CONTRACT, resolve_registered_route, route_matches, prepare, read
-from register_test import register
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from bridge import PROJECT, CONTRACT, resolve_registered_route, route_matches
 ROOT=Path(__file__).parent
 S="https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"
 R="https://chatgpt.com/c/00000000-0000-0000-0000-000000000002"

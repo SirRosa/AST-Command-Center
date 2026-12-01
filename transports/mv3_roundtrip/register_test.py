@@ -5,6 +5,7 @@ No production registry mutation, no new registry schema, no dispatch.
 import argparse, sys
 from pathlib import Path
 import tempfile
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 from bridge import PROJECT, ROUTE, resolve_registered_route
 
 def register(queue_source, s, r):

@@ -19,17 +19,17 @@ def resolve_registered_route(registry,project,recipient):
     if not isinstance(project,str) or not ID.fullmatch(project) or not isinstance(recipient,str) or not ID.fullmatch(recipient):
         raise ValueError("INVALID_LOGICAL_TARGET")
     path=Path(registry).resolve(strict=True)
-    with sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2) as c:
-        try:
-            rows=c.execute("SELECT url FROM agents WHERE project=? AND id=?",(project,recipient)).fetchall()
-            if len(rows)!=1 or not isinstance(rows[0][0],str) or not ROUTE.fullmatch(rows[0][0]):
-                raise ValueError("REGISTERED_ROUTE_UNAVAILABLE")
-            url=rows[0][0]
-            if c.execute("SELECT count(*) FROM agents WHERE url=?",(url,)).fetchone()[0]!=1:
-                raise ValueError("REGISTERED_ROUTE_AMBIGUOUS")
-            return url
-        finally:
-            c.close()
+    c=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
+    try:
+        rows=c.execute("SELECT url FROM agents WHERE project=? AND id=?",(project,recipient)).fetchall()
+        if len(rows)!=1 or not isinstance(rows[0][0],str) or not ROUTE.fullmatch(rows[0][0]):
+            raise ValueError("REGISTERED_ROUTE_UNAVAILABLE")
+        url=rows[0][0]
+        if c.execute("SELECT count(*) FROM agents WHERE url=?",(url,)).fetchone()[0]!=1:
+            raise ValueError("REGISTERED_ROUTE_AMBIGUOUS")
+        return url
+    finally:
+        c.close()
 
 def route_matches(cfg):
     try:
