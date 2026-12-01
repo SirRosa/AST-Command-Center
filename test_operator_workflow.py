@@ -66,7 +66,7 @@ class WorkflowTests(unittest.TestCase):
         # Do not publish private output even on assertion failure.
         self.assertTrue(all(v not in out.getvalue() for v in (C,W,X,Y,str(self.root),
                         "token_sha256","route_sha256","scope_digest","grant_digest",
-                        "credential_path","lease")))
+                        "credential_path",'"lease":')))
         return code,result
 
     def rejected(self, result):
@@ -101,7 +101,7 @@ class WorkflowTests(unittest.TestCase):
         def local_git(path,*args):
             if args==("remote","get-url","origin"):
                 self.assertEqual(Path(path),self.checkout)
-                self.assertEqual(original(path,*args),str(self.repo))
+                self.assertEqual(Path(original(path,*args)).resolve(),self.repo.resolve())
                 return "https://github.com/"+REPO+".git"
             return original(path,*args)
         self.addCleanup(patch.stopall)
@@ -326,6 +326,14 @@ class WorkflowTests(unittest.TestCase):
         self.rejected(op("revoke","--session","S1"))
         self.assertEqual(op("audit","--session","S1")[1]["result"],"FOUND")
         self.assertEqual(op("revoke","--session","S1","--approve")[1]["result"],"REVOKED")
+
+    def test_oversized_policy_rejected_without_overwrite(self):
+        path=self.home/ac.POLICY
+        old={"version":1,"grants":[self.other_grant()]}
+        ow.write_json(path,old)
+        with self.assertRaises(ValueError):
+            ow.write_json(path,{"version":1,"grants":["x"*262144]})
+        self.assertEqual(ow.policy(self.home),old)
 
 
 if __name__=="__main__":

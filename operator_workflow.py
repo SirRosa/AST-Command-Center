@@ -134,11 +134,13 @@ def write_json(path, value):
     """Same-directory atomic replacement. Policy holds digests, not tokens."""
     if path.exists() or path.is_symlink():
         regular(path)
+    payload = json.dumps(value, sort_keys=True).encode("utf-8")
+    require(len(payload) <= 262144)  # Existing scoped CLI bounded JSON reader.
     fd, name = tempfile.mkstemp(prefix=".cc-ow-", suffix=".tmp", dir=path.parent)
     tmp = Path(name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(value, f, sort_keys=True)
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
