@@ -1,0 +1,214 @@
+/* Installed once. Explicit activeTab grants only, per-document session binding.
+ * No tabs enumeration, history/output reads, private endpoints or physical input. */
+importScripts("config.js");
+const ALARM="cc-registered-poll", GRANT_MS=2*60*60*1000, MAX_GRANTS=50;
+const ROUTE=/^https:\/\/chatgpt\.com\/c\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const HEX=/^[a-f0-9]{32}$/, HASH=/^[a-f0-9]{64}$/, ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
+let busy=false;
+const validGrant=g=>g&&Number.isInteger(g.tabId)&&typeof g.doc==="string"&&g.doc.length>0&&ROUTE.test(g.route)&&HEX.test(g.binding)&&Number.isFinite(g.until)&&g.until>Date.now();
+const match=(a,g)=>a&&a.binding===g.binding&&a.route===g.route&&HEX.test(a.request_id)&&ID.test(a.project)&&ID.test(a.recipient)&&ID.test(a.event_id)&&ID.test(a.correlation_id)&&typeof a.prompt==="string"&&a.prompt.length>0&&a.prompt.length<=8192&&HASH.test(a.prompt_sha256)&&Number.isFinite(a.deadline)&&a.deadline>Date.now()&&a.deadline<=g.until;
+async function getGrants(){return (await chrome.storage.session.get("grants")).grants||[];}
+async function save(gs){await chrome.storage.session.set({grants:gs});if(gs.length)await chrome.alarms.create(ALARM,{delayInMinutes:0.5,periodInMinutes:0.5});else await chrome.alarms.clear(ALARM);}
+async function badge(tabId,text,title){try{await chrome.action.setBadgeText({tabId,text});await chrome.action.setTitle({tabId,title});}catch(_){}}
+async function rpc(path,body){
+ const res=await fetch(CFG.endpoint+path,{method:"POST",headers:{"Authorization":"Bearer "+CFG.token,"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal:AbortSignal.timeout(4000)});
+ if(!res.ok)throw Error("BROKER_REJECTED");
+ return res.json();
+}
+function tabMatches(t,g){return t?.id===g.tabId&&t.url===g.route&&!t.discarded&&!t.pendingUrl&&t.status==="complete";}
+async function inject(g,phase,prompt="",deadline=g.until){
+ const target=g.doc?{tabId:g.tabId,documentIds:[g.doc]}:{tabId:g.tabId,frameIds:[0]};
+ const a=await chrome.scripting.executeScript({target,func:operate,args:[g.route,phase,prompt,deadline],world:"ISOLATED"});
+ if(a.length!==1||a[0].frameId!==0||!a[0].documentId||(g.doc&&g.doc!==a[0].documentId))throw Error("DOCUMENT_CHANGED");
+ return {doc:a[0].documentId,result:a[0].result};
+}
+async function ensureAlarm(){const gs=(await getGrants()).filter(validGrant);await save(gs);}
+chrome.runtime.onStartup.addListener(()=>void ensureAlarm());
+chrome.runtime.onInstalled.addListener(()=>void ensureAlarm());
+chrome.action.onClicked.addListener(async tab=>{
+ if(busy){await badge(tab.id,"BUSY","Command Center operation in progress");return;}busy=true;
+ try{
+  let gs=(await getGrants()).filter(validGrant);
+  const old=gs.find(g=>g.tabId===tab.id);
+  if(old){await save(gs.filter(g=>g.tabId!==tab.id));await badge(tab.id,"OFF","Grant removed; click to grant again");return;}
+  if(!Number.isInteger(tab.id)||!tab.active||!ROUTE.test(tab.url||"")||tab.discarded||tab.pendingUrl||tab.status!=="complete"){await badge(tab.id,"ERR","Exact conversation unavailable");return;}
+  if(gs.some(g=>g.route===tab.url)||gs.length>=MAX_GRANTS){await badge(tab.id,"ERR","Duplicate route or grant limit; revoke old grant first");return;}
+  const g={tabId:tab.id,route:tab.url,binding:crypto.randomUUID().replace(/-/g,""),until:Date.now()+GRANT_MS,lastRequest:null};
+  // Arm validates current composer; no action or claim here.
+  const p=await inject(g,"arm");if(p.result?.status!=="ARMABLE"){await badge(tab.id,"ERR",p.result?.reason||"Preflight failed");return;}
+  g.doc=p.doc;if(!tabMatches(await chrome.tabs.get(tab.id),g))throw Error("TARGET_CHANGED");
+  gs.push(g);await save(gs);await badge(tab.id,"ARM","Session grant; registered route must still be verified by local Queue. Click to revoke.");
+ }catch(_){await badge(tab.id,"ERR","Grant failed");}finally{busy=false;}
+});
+chrome.tabs.onRemoved.addListener(async id=>{
+ // Only local granted tab bindings. No discovery.
+ const gs=await getGrants();if(gs.some(g=>g.tabId===id))await save(gs.filter(g=>g.tabId!==id));
+});
+chrome.alarms.onAlarm.addListener(async alarm=>{
+ if(alarm.name!==ALARM||busy)return;busy=true;
+ try{
+  let gs=await getGrants();
+  for(const g of gs.slice()){
+   const revoke=async reason=>{gs=gs.filter(x=>x.binding!==g.binding);await chrome.storage.session.set({grants:gs});await badge(g.tabId,"STOP",reason);};
+   if(!validGrant(g)){await revoke("Grant expired");continue;}
+   let t;
+   try{t=await chrome.tabs.get(g.tabId);if(!tabMatches(t,g)){await revoke("Target changed or permission lost");continue;}}
+   catch(_){await revoke("Target unavailable");continue;}
+   if(t.active&&(await chrome.windows.get(t.windowId)).focused)continue;
+   try{const p=await inject(g,"background");if(p.result?.status!=="ARMABLE"){await badge(g.tabId,"WAIT",p.result?.reason||"Preflight unavailable");continue;}}
+   catch(_){await revoke("Document changed or injection unavailable");continue;}
+   let a;
+   try{a=(await rpc("/poll",{binding:g.binding,route:g.route})).request;}
+   catch(_){await badge(g.tabId,"ARM","Grant retained; local broker absent or not accepting this route");continue;}
+   if(!a){await badge(g.tabId,"ARM","Granted; no authorized command");continue;}
+   const req={binding:g.binding,request_id:a.request_id};
+   let result={status:"NOT_SENT",reason:"REQUEST_REJECTED",compositionAttempted:false,sendInvoked:false,background:null}, attempted=false;
+   try{
+    if(!match(a,g)||a.request_id===g.lastRequest)throw Error("INVALID_OR_REPLAYED_COMMAND");
+    // Durable within the browser session before any authorization or composition.
+    g.lastRequest=a.request_id;
+    await chrome.storage.session.set({grants:gs});
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(a.prompt))),b=>b.toString(16).padStart(2,"0")).join("");
+    if(digest!==a.prompt_sha256)throw Error("PROMPT_DIGEST_MISMATCH");
+    const fresh=await chrome.tabs.get(g.tabId);
+    if(!tabMatches(fresh,g)||(fresh.active&&(await chrome.windows.get(fresh.windowId)).focused)||Date.now()>=a.deadline)throw Error("TARGET_OR_FOREGROUND_CHANGED");
+    const pre=await inject(g,"background","",a.deadline);
+    if(pre.result?.status!=="ARMABLE")throw Error("PREFLIGHT_CHANGED");
+    // Existing Queue claim authorization callback, exactly once before effect.
+    const auth=await rpc("/authorize",req);
+    if(auth.allowed!==true){result.reason="QUEUE_AUTHORIZATION_DENIED";}
+    else{
+     attempted=true;
+     result=(await inject(g,"deliver",a.prompt,a.deadline)).result;
+     const after=await chrome.tabs.get(g.tabId);
+     if(!tabMatches(after,g)||(after.active&&(await chrome.windows.get(after.windowId)).focused)){
+      result.status="UNCERTAIN";result.reason="POST_ACTION_TARGET_OR_FOREGROUND_CHANGED";
+     }
+    }
+   }catch(_){if(attempted)result={status:"UNCERTAIN",reason:"ACTION_RESULT_UNVERIFIED",compositionAttempted:null,sendInvoked:null,background:null};}
+   try{await rpc("/result",{...req,result});}catch(_){}
+   await badge(g.tabId,result.status==="INPUT_ACTION_CONFIRMED"?"DONE":"STOP",result.reason);
+   // No automatic reissue. A fresh event must pass an independent Queue claim.
+   // Uncertain drafts/actions revoke the grant; never clear a draft automatically.
+   if(result.status==="UNCERTAIN"||result.compositionAttempted===true&&result.status!=="INPUT_ACTION_CONFIRMED")await revoke("Uncertain action; reconcile before granting again");
+  }
+  await chrome.storage.session.set({grants:gs});
+  if(!gs.length)await chrome.alarms.clear(ALARM);
+ }finally{busy=false;}
+});
+async function operate(url,phase,prompt,deadline){
+ let attempted=false,sent=false;
+ const bg=()=>document.hidden&&!document.hasFocus();
+ const result=(status,reason)=>({status,reason,compositionAttempted:attempted,sendInvoked:sent,background:bg()});
+ const visible=e=>e?.isConnected&&!e.hidden&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible";
+ const enabled=e=>!e.disabled&&e.getAttribute("aria-disabled")!=="true";
+ const named=s=>[...document.querySelectorAll(s)].filter(visible);
+ const stop='button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Zatrzymaj"],button[aria-label="Zatrzymaj generowanie"]';
+ const send='button[data-testid="send-button"],button[aria-label="Send"],button[aria-label="Send prompt"],button[aria-label="Wyślij"],button[aria-label="Wyślij zapytanie"]';
+ let foregroundSeen=false;
+ const watchForeground=()=>{if(!bg())foregroundSeen=true;};
+ const stateProblem=()=>{
+  if(Date.now()>=deadline)return "DEADLINE_EXPIRED";
+  if(location.href!==url)return "ROUTE_CHANGED";
+  if(document.readyState!=="complete")return "DOCUMENT_NOT_COMPLETE";
+  if(named(stop).length)return "STOP_CONTROL_PRESENT";
+  if(phase!=="arm"&&(!bg()||foregroundSeen))return "FOREGROUND_OBSERVED";
+  return null;
+ };
+ const find=()=>{
+  const editors=named('#prompt-textarea,[data-testid="composer-input"],[data-testid="prompt-textarea"],form [contenteditable="true"][role="textbox"],form textarea').filter(e=>e.isContentEditable||e instanceof HTMLTextAreaElement);
+  if(editors.length!==1)return null;
+  const e=editors[0],form=e.closest("form");
+  if(!form||!enabled(e)||e.readOnly)return null;
+  return {e,form};
+ };
+ // READBACK_BEGIN: serialize only supported plain-text structures, never layout whitespace.
+ function logicalDraftText(e){
+  const lf=s=>s.replace(/\r\n?/g,"\n");
+  if(e instanceof HTMLTextAreaElement)return lf(e.value);
+  const inline=n=>{
+   if(n.nodeType===Node.TEXT_NODE)return n.nodeValue;
+   if(n.nodeType===Node.ELEMENT_NODE&&n.tagName==="BR"&&!n.hidden)return "\n";
+   throw Error("DRAFT_MARKUP_UNSUPPORTED");
+  };
+  const block=n=>{
+   if(n.hidden)throw Error("DRAFT_MARKUP_UNSUPPORTED");
+   const children=[...n.childNodes];
+   if(children.length===1&&children[0].nodeType===Node.ELEMENT_NODE&&children[0].tagName==="BR"&&!children[0].hidden)return "";
+   return children.map(inline).join("");
+  };
+  const lines=[];let run=null;
+  for(const n of e.childNodes){
+   if(n.nodeType===Node.ELEMENT_NODE&&(n.tagName==="P"||n.tagName==="DIV")){
+    if(run!==null){lines.push(run);run=null;}
+    lines.push(block(n));
+   }else run=(run??"")+inline(n);
+  }
+  if(run!==null)lines.push(run);
+  return lf(lines.join("\n"));
+ }
+ // READBACK_END
+ const empty=e=>!String(e instanceof HTMLTextAreaElement?e.value:e.textContent).trim()&&!e.querySelector("img,video,iframe,[contenteditable=false]");
+ const readbackProblem=(e,form)=>{
+  const state=stateProblem();
+  if(state)return "POST_"+state;
+  const current=find();
+  if(!current)return "POST_COMPOSER_UNAVAILABLE";
+  if(current.e!==e)return "POST_EDITOR_CHANGED";
+  if(current.form!==form)return "POST_FORM_CHANGED";
+  try{return logicalDraftText(e)===prompt?null:"DRAFT_TEXT_MISMATCH";}
+  catch(_){return "DRAFT_MARKUP_UNSUPPORTED";}
+ };
+ if(phase==="deliver"){
+  document.addEventListener("visibilitychange",watchForeground);
+  window.addEventListener("focus",watchForeground);
+ }
+ try{
+  const before=stateProblem();
+  if(before)return result("NOT_SENT","PRE_"+before);
+  const c=find();
+  if(!c||!empty(c.e)||[...c.form.querySelectorAll(send)].some(e=>visible(e)&&enabled(e)))return result("NOT_SENT","COMPOSER_NOT_UNIQUE_EMPTY_OR_ATTACHMENT");
+  if(phase!=="deliver")return result("ARMABLE","OPERATOR_SCOPED_PREFLIGHT");
+  const {e,form}=c;
+  if(e instanceof HTMLTextAreaElement){
+   attempted=true;
+   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,prompt);
+   e.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:prompt}));
+  }else{
+   const sel=document.getSelection();if(!sel)return result("NOT_SENT","SELECTION_UNAVAILABLE");
+   const range=document.createRange();range.selectNodeContents(e);range.collapse(false);
+   sel.removeAllRanges();sel.addRange(range);
+   const beforeCompose=stateProblem();
+   if(beforeCompose)return result("NOT_SENT","PRE_COMPOSE_"+beforeCompose);
+   attempted=true;
+   if(!document.execCommand("insertText",false,prompt))return result("UNCERTAIN","INSERT_TEXT_REJECTED");
+  }
+  // One composition, bounded readback only: never insert or click twice.
+  let issue=null,buttons=[];
+  for(let i=0;i<3;i++){
+   await new Promise(resolve=>setTimeout(resolve,150));
+   issue=readbackProblem(e,form);
+   if(issue&&issue!=="DRAFT_TEXT_MISMATCH")return result("UNCERTAIN",issue);
+   if(!issue){
+    buttons=[...form.querySelectorAll(send)].filter(b=>visible(b)&&enabled(b));
+    if(buttons.length>1)return result("UNCERTAIN","SEND_AMBIGUOUS");
+    if(buttons.length===1)break;
+    issue="SEND_NOT_ENABLED";
+   }
+  }
+  if(issue)return result("UNCERTAIN",issue);
+  issue=readbackProblem(e,form);
+  if(issue)return result("UNCERTAIN",issue);
+  const freshButtons=[...form.querySelectorAll(send)].filter(b=>visible(b)&&enabled(b));
+  if(freshButtons.length!==1||freshButtons[0]!==buttons[0])return result("UNCERTAIN","SEND_CONTROL_CHANGED");
+  sent=true;freshButtons[0].click();
+  const backgroundOK=bg()&&!foregroundSeen;
+  return result(backgroundOK?"INPUT_ACTION_CONFIRMED":"UNCERTAIN",backgroundOK?"SEND_CLICK_RETURNED":"FOREGROUND_OBSERVED_AFTER_CLICK");
+ }catch(_){return result(attempted||sent?"UNCERTAIN":"NOT_SENT","CONTROL_OPERATION_FAILED");}
+ finally{
+  if(phase==="deliver"){
+   document.removeEventListener("visibilitychange",watchForeground);
+   window.removeEventListener("focus",watchForeground);
+  }
+ }
+}
