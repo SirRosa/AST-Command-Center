@@ -1,9 +1,9 @@
-/* 0.1.5 passive preview: Chrome tab metadata and bounded loopback Queue samples.
- * No content scripts, DOM, remote requests, generation polling or send.
+/* 0.1.6: Chrome tab metadata plus explicit, bounded local test transport.
+ * No content scripts, remote API, or conversation output collection.
  * One user gesture requests optional origin access; no per-tab BIND.
  * Read exactly locally registered routes, never infer agent readiness. */
 "use strict";
-importScripts("routes.js","config.js");
+importScripts("routes.js","config.js","transport.js");
 const ORIGIN={origins:["https://chatgpt.com/*"]};
 const ROUTE=/^https:\/\/chatgpt\.com\/c\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const LABEL=/^[A-Z][A-Z0-9]{0,7}$/;
@@ -116,8 +116,14 @@ async function refresh(sampleQueue=false){
    if(browserKey(prev)===browserKey(state)&&Number.isFinite(age)&&age>=0&&age<=SAMPLE_TTL)state.queue=q;
   }
   const count=state.agents.filter(a=>a.tabIds.length===1&&a.status!=="DUPLICATE").length;
+  // A read-only server and a one-shot transport server are mutually
+  // exclusive. Only the latter returns an explicit scoped target offer.
+  // Never send based on inventory or Queue IDLE.
+  if(allowed&&sampleQueue&&state.queue===null&&typeof boundedTransport==="function"){
+   state.transport=await boundedTransport(state,routes,ORIGIN);
+  }
   const q=state.queue;
-  const title="CC passive: "+state.agents.map(a=>a.id+" "+a.status).join("; ")+(state.sameWindow?"; same window":"")+(q?"; Queue sample "+(q.paused||q.projectPaused?"PAUSED":"OPEN")+"; "+q.agents.map(a=>a.id+" "+a.state+" q="+a.queued+" blocked="+a.blocked+" uncertain="+a.uncertain).join("; "):allowed?(sampleQueue?"; local Queue unavailable":"; local Queue awaiting sample"):"; local Queue suspended")+"; no send";
+  const title="CC passive: "+state.agents.map(a=>a.id+" "+a.status).join("; ")+(state.sameWindow?"; same window":"")+(q?"; Queue sample "+(q.paused||q.projectPaused?"PAUSED":"OPEN")+"; "+q.agents.map(a=>a.id+" "+a.state+" q="+a.queued+" blocked="+a.blocked+" uncertain="+a.uncertain).join("; "):allowed?(sampleQueue?"; local Queue unavailable":"; local Queue awaiting sample"):"; local Queue suspended")+(state.transport?"; transport "+state.transport:"; no send");
   await publish(state,String(count)+"/"+routes.length,title);
  }catch(_){
   await samplingAlarm(false).catch(()=>{});
