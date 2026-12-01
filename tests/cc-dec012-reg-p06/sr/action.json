@@ -1,0 +1,48 @@
+{
+  "project_id": "CC-DEC012-REGISTERED-P06",
+  "task_id": "P06",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "event_commit": "6489f5e07c453ffb176dc4263c34e8d7f2defd10",
+  "document_commit": "a8258d200bbb0f889cf688f8d7a9981965ae95b0",
+  "runner_commit": "179393580542a6812ac70ecaadcde3def814d05d",
+  "attempt": 1,
+  "invocation": {
+    "tool": "ReMCP",
+    "pid": 23120,
+    "exit_code": 0,
+    "runtime_ms": 36668
+  },
+  "observed": {
+    "event_id": "cc-reg-p06-continue",
+    "correlation_id": "cc-reg-p06-continue-turn",
+    "direction": "sr",
+    "prompt_sha256": "12db4f6c4023619016174f1b14483df5374f2c0541de2d59768a0b17f8b0eb74",
+    "scope": "ISOLATED_LIVE_BROWSER_TEST",
+    "queue_state": "UNCERTAIN",
+    "input_status": "INPUT_ACTION_CONFIRMED",
+    "reason": "TRANSPORT_RESULT",
+    "diagnostics": {
+      "stage": "RESULT_RECEIVED",
+      "observation": "BINDING_OBSERVED",
+      "contacts": 2,
+      "polls": 2,
+      "taken": true,
+      "authorization_called": true,
+      "authorization_granted": true,
+      "result_received": true,
+      "transport_result": {
+        "background": true,
+        "compositionAttempted": true,
+        "reason": "SEND_CLICK_RETURNED",
+        "sendInvoked": true,
+        "status": "INPUT_ACTION_CONFIRMED"
+      }
+    },
+    "paused": true,
+    "persisted_event_state": "UNCERTAIN",
+    "claim_recorded": true
+  },
+  "receipt_verified": false,
+  "no_retry": true
+}
