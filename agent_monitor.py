@@ -63,6 +63,47 @@ class ResumeHooks(Protocol):
                   observation: Observation) -> bool: ...
 
 
+class QueueResumeHooks:
+    """Bridge to CC-C's DEC-002 Queue API (no resume policy implementation).
+
+    lifecycle_clear must be a trusted independent, current confirmation of
+    lifecycle (including manual activity, terminal/waiting status and handoff).
+    A2 READY alone is NOT such evidence. Default means no resume.
+    """
+    def __init__(self, lifecycle_clear=None, *, max_age=5.0):
+        if not math.isfinite(max_age) or not 0 < max_age <= 5:
+            raise ValueError("invalid resume observation age")
+        self.lifecycle_clear = lifecycle_clear
+        self.max_age = max_age
+
+    def _clear(self, observation):
+        if self.lifecycle_clear is None:
+            return False
+        try:
+            return self.lifecycle_clear(observation) is True
+        except Exception:
+            return False
+
+    def promote(self, queue, observation):
+        if self._clear(observation):
+            queue.promote_resume(observation, lifecycle_clear=True,
+                                 max_age=self.max_age)
+
+    def claim(self, queue, observation, event_id, max_deliveries):
+        return queue.claim(fixture=True, available={observation.target.url},
+                           max_deliveries=max_deliveries, event_id=event_id,
+                           resume_observation=observation,
+                           resume_lifecycle_clear=self._clear(observation),
+                           resume_max_age=self.max_age)
+
+    def authorize(self, queue, claim, observation):
+        if claim.get("local_resume") is not True:
+            return True
+        return (self._clear(observation)
+                and queue.authorize_resume(claim, observation,
+                    lifecycle_clear=True, max_age=self.max_age) is True)
+
+
 @dataclass(frozen=True)
 class Tick:
     status: str
@@ -119,6 +160,12 @@ class Monitor:
                 return None
             if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone():
                 return []
+            # CC-C adds local_resume. Exclude it entirely without trusted
+            # hooks; order ordinary work ahead of local resumes when enabled.
+            has_resume = any(col["name"] == "local_resume"
+                             for col in c.execute("PRAGMA table_info(events)"))
+            resume_filter = " AND e.local_resume=0" if has_resume and self.resume_hooks is None else ""
+            order = "e.local_resume,e.seq" if has_resume else "e.seq"
             rows = c.execute("""SELECT e.id,e.project,e.recipient,a.url
                 FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id
                 WHERE e.state='QUEUED' AND a.state='IDLE' AND a.correlation IS NULL
@@ -126,7 +173,7 @@ class Monitor:
                 AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=e.project)
                 AND NOT EXISTS (SELECT 1 FROM resource_requirements r JOIN resource_locks l
                     ON l.resource=r.resource WHERE r.project=e.project AND r.agent=e.recipient)
-                ORDER BY e.seq""", (time.time(),))
+                """ + resume_filter + " ORDER BY " + order, (time.time(),))
             seen = set()
             candidates = []
             for row in rows:
@@ -169,6 +216,11 @@ class Monitor:
                     or row["lease"] != claim["lease"] or row["project"] != target.project
                     or row["recipient"] != target.agent or claim["url"] != target.url
                     or claim["project"] != target.project):
+                return False
+            local = "local_resume" in row.keys() and row["local_resume"] == 1
+            if (claim.get("local_resume") is True) != local:
+                return False
+            if local and self.resume_hooks is None:
                 return False
             agent = c.execute("SELECT * FROM agents WHERE project=? AND id=?",
                               (target.project, target.agent)).fetchone()
