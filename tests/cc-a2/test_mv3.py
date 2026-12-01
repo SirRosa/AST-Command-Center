@@ -1,6 +1,6 @@
 """Windows-only real MV3 fixture. CDP pipe installs test extension and inspects
 synthetic pages only. All adapter operations go through MV3 HTTP RPC."""
-import os, shutil, subprocess, tempfile, time, unittest, threading
+import os, shutil, subprocess, tempfile, time, unittest, threading, json
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from test_transport import Browser, Handler, event, REPO, ROOT
@@ -31,10 +31,15 @@ class MV3Browser(Browser):
                 "about:blank"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             portfile=self.profile/"DevToolsActivePort"
             for _ in range(150):
-                if portfile.exists():break
+                try:
+                    parts=portfile.read_text().splitlines()
+                    if len(parts)>=2 and parts[0].isdigit() and parts[1].startswith("/devtools/"):
+                        port,endpoint=parts[:2]
+                        break
+                except (FileNotFoundError,PermissionError):
+                    pass
                 time.sleep(.1)
             else:raise RuntimeError("isolated Chrome for Testing debug port unavailable")
-            port,endpoint=portfile.read_text().splitlines()[:2]
             self.bridge=subprocess.Popen([node,str(Path(__file__).with_name("bridge.cjs")),
                 "ws://127.0.0.1:"+port+endpoint],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,text=True,encoding="utf-8")
@@ -51,6 +56,28 @@ class MV3Browser(Browser):
         except BaseException:
             self.close()
             raise
+
+    def add(self,url,background):
+        # A newly started CfT can still be initializing when Target.createTarget
+        # navigates directly. Explicit navigation is harness-only and occurs
+        # before any Queue.claim or browser-side effect.
+        if url not in (self.base+"/fixture/c",self.base+"/fixture/w"):
+            raise ValueError("fixture navigation only")
+        tid=self.call("Target.createTarget",{"url":"about:blank","background":background})["targetId"]
+        session=self.call("Target.attachToTarget",{"targetId":tid,"flatten":True})["sessionId"]
+        tab=(tid,session)
+        self.tabs[tid]=tab
+        navigation=self.call("Page.navigate",{"url":url},session)
+        if navigation.get("errorText"):
+            raise RuntimeError("fixture navigation rejected: "+str(navigation["errorText"])[:100])
+        for _ in range(150):
+            if self.eval(tab,"document.readyState==='complete' && location.href==="+json.dumps(url)):
+                return tab
+            time.sleep(.1)
+        # Report only synthetic page metadata (never a real conversation).
+        status=self.eval(tab,"[document.readyState, location.href.startsWith('chrome-error:'), location.href==="+json.dumps(url)+"]")
+        raise RuntimeError("fixture page unavailable: "+str(status))
+
 
 class MV3Tests(unittest.TestCase):
     @classmethod
