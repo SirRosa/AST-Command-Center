@@ -4,6 +4,8 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const vm=require("node:vm");
 const path=require("node:path");
+const {webcrypto,createHash}=require("node:crypto");
+const digest=s=>createHash("sha256").update(s).digest("hex");
 const worker=fs.readFileSync(path.join(__dirname,"worker.js"),"utf8");
 const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,"manifest.json"),"utf8"));
 const A="https://chatgpt.com/c/00000000-0000-0000-0000-000000000001";
@@ -11,8 +13,8 @@ const B="https://chatgpt.com/c/00000000-0000-0000-0000-000000000002";
 const C="https://chatgpt.com/c/00000000-0000-0000-0000-000000000003";
 const config=[{id:"A",route:A},{id:"B",route:B}];
 function tab(id,url,active=false,windowId=9,over={}){return {id,url,active,windowId,status:"complete",discarded:false,...over};}
-function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=config,prior,deny=false}={}){
- const state={allowed,tabs,queries:[],requests:0,badges:[],titles:[],snapshot:prior};
+function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=config,prior,deny=false,reply=null,configOverride=null}={}){
+ const state={allowed,tabs,queries:[],requests:0,badges:[],titles:[],snapshot:prior,rpc:[]};
  const events={};
  const event=n=>({addListener:f=>events[n]=f});
  const chrome={
@@ -23,16 +25,24 @@ function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=confi
   runtime:{onInstalled:event("installed"),onStartup:event("startup")}
  };
  // No browser/network mutation APIs supplied; attempting to call one fails.
- vm.runInNewContext(worker,{chrome,CC_PASSIVE_ROUTES:routes,importScripts:()=>{},console,fetch:()=>{throw Error("NETWORK_FORBIDDEN");}});
+ const CFG=configOverride||{endpoint:"http://127.0.0.1:12345",token:"t".repeat(32)};
+ vm.runInNewContext(worker,{chrome,CC_PASSIVE_ROUTES:routes,CFG,importScripts:()=>{},console,crypto:webcrypto,TextEncoder,AbortSignal,fetch:async(url,init)=>{
+  assert.equal(url,"http://127.0.0.1:12345/passive-view");
+  assert.equal(init.redirect,"error");assert.equal(init.method,"POST");
+  const body=JSON.parse(init.body);state.rpc.push(body);
+  if(!reply)throw Error("BROKER_UNAVAILABLE");
+  return {ok:true,json:async()=>typeof reply==="function"?reply(body):reply};
+ }});
+
  return {state,events};
 }
 const statuses=s=>Object.fromEntries(s.snapshot.agents.map(a=>[a.id,a.status]));
-test("manifest has only optional site access and storage; no injection or broker",()=>{
- assert.equal(manifest.version,"0.1.3");
+test("manifest has optional site access, loopback and storage; no injection",()=>{
+ assert.equal(manifest.version,"0.1.4");
  assert.deepEqual(manifest.permissions,["storage"]);
  assert.deepEqual(manifest.optional_host_permissions,["https://chatgpt.com/*"]);
- assert.equal(manifest.host_permissions,undefined);assert.equal(manifest.content_scripts,undefined);
- assert.ok(!worker.includes("executeScript"));assert.ok(!worker.includes("fetch("));assert.ok(!worker.includes("tabs.update"));assert.ok(!worker.includes("setInterval"));
+ assert.deepEqual(manifest.host_permissions,["http://127.0.0.1/*"]);assert.equal(manifest.content_scripts,undefined);
+ assert.ok(!worker.includes("executeScript"));assert.ok(!worker.includes("tabs.update"));assert.ok(!worker.includes("setInterval"));assert.ok(!worker.includes("/claim"));assert.ok(!worker.includes("/finish"));
 });
 test("same window, inactive B recognized without per-tab clicks",async()=>{
  const {state:s,events:e}=setup();await e.installed();
@@ -76,4 +86,24 @@ test("empty, malformed, duplicate allowlists do not request permission",async()=
 });
 test("worker restart clears stale badges and irrelevant title changes do nothing",async()=>{
  const {state:s,events:e}=setup({prior:{agents:[{id:"A",tabIds:[77]}]}});await e.startup();assert.ok(s.badges.some(x=>x.tabId===77&&x.text===""));const n=s.queries.length;await e.updated(3,{title:"unrelated"});assert.equal(s.queries.length,n);
+});
+
+const view=()=>({schema:1,paused:true,project_paused:false,agents:[{id:"A",route_sha256:digest(A),state:"IDLE",queued:1,blocked:0,uncertain:0},{id:"B",route_sha256:digest(B),state:"UNCERTAIN",queued:0,blocked:0,uncertain:1}]});
+test("explicit click samples exact local Queue, no request on ordinary tab events",async()=>{
+ const {state:s,events:e}=setup({reply:view()});
+ await e.installed();assert.equal(s.rpc.length,0);
+ await e.click();assert.equal(s.rpc.length,1);assert.deepEqual(s.rpc[0],{schema:1,agents:[{id:"A",route_sha256:digest(A)},{id:"B",route_sha256:digest(B)}]});
+ assert.equal(s.snapshot.queue.paused,true);assert.equal(s.snapshot.queue.agents[1].state,"UNCERTAIN");assert.equal(s.snapshot.queue.agents[0].queued,1);
+ assert.ok(!JSON.stringify(s.snapshot).includes(digest(A)));assert.ok(!JSON.stringify(s.snapshot).includes("https://"));
+ assert.ok(s.titles.some(x=>x.title.includes("Queue sample PAUSED")&&x.title.includes("B UNCERTAIN")));
+ await e.activated();assert.equal(s.rpc.length,1);assert.equal(s.snapshot.queue,undefined);
+});
+test("mismatched Queue route, extra fields or READY are rejected",async()=>{
+ for(const bad of [{...view(),extra:"x"},{...view(),agents:[{...view().agents[0],route_sha256:digest(C)},view().agents[1]]},{...view(),agents:[{...view().agents[0],state:"READY"},view().agents[1]]}]){
+  const {state:s,events:e}=setup({reply:bad});await e.click();assert.equal(s.snapshot.queue,null);
+ }
+});
+test("no Queue request after permission denial or with non-loopback config",async()=>{
+ const denied=setup({allowed:false,deny:true,reply:view()});await denied.events.click();assert.equal(denied.state.rpc.length,0);
+ const remote=setup({reply:view(),configOverride:{endpoint:"https://example.com",token:"t".repeat(32)}});await remote.events.click();assert.equal(remote.state.rpc.length,0);assert.equal(remote.state.snapshot.queue,null);
 });
