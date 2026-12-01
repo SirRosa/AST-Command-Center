@@ -77,11 +77,9 @@ class Queue:
             c.rollback(); raise
         finally: c.close()
     def recover(self):
-        from generation_ingress import managed
+        from generation_turns import recover
         with self.db() as c:
-            require(not any(managed(c,r["project"]) for r in c.execute(
-                "SELECT project FROM events WHERE state='DISPATCHING' UNION SELECT project FROM agents WHERE state='DISPATCHING'")),
-                "managed in-flight state requires operator recovery")
+            recover(self,c)
             c.execute("UPDATE agents SET state='UNCERTAIN' WHERE state='DISPATCHING'")
             c.execute("UPDATE events SET state='UNCERTAIN',detail='dispatcher restarted during delivery' WHERE state='DISPATCHING'")
             c.execute("UPDATE settings SET value='1' WHERE key='paused'")
@@ -129,13 +127,21 @@ class Queue:
         target=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["recipient"])).fetchone()
         require(sender is not None and target is not None,"unregistered agent")
         released=release_correlation(e)
-        if released is not None and sender["state"]=="WORKING" and sender["correlation"]==released:
+        turn=None
+        if receipt is not None:
+            from generation_turns import release_target,unique_correlation
+            unique_correlation(c,e)
+            turn=release_target(c,e,receipt)
+        if receipt is None and released is not None and sender["state"]=="WORKING" and sender["correlation"]==released:
             c.execute("UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?",(e["project_id"],e["sender"]))
             self.release_resources(c,e["project_id"],e["sender"],released)
         state="BLOCKED" if e["requires_user"] or e["type"]=="BLOCKED" else "RECORDED" if e["schema_version"]==2 and e["type"]=="TURN_RELEASED" else "QUEUED"
         seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
         c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
         write_receipt(c,receipt,seq)
+        if turn is not None:
+            from generation_turns import apply_release
+            apply_release(self,c,turn,e["event_id"])
         c.execute("INSERT INTO log(event,action) VALUES(?,?)",(e["event_id"],"ingest:"+state)); return True
     def resume_targets(self):
         from cc_requests import resume_targets
@@ -147,7 +153,8 @@ class Queue:
         from cc_requests import authorize_resume
         return authorize_resume(self, claim, observation, lifecycle_clear=lifecycle_clear, max_age=max_age)
     def claim(self,fixture=False,available=None,max_deliveries=None,event_id=None, *,
-              resume_observation=None,resume_lifecycle_clear=False,resume_max_age=5.0):
+              resume_observation=None,resume_lifecycle_clear=False,resume_max_age=5.0,_fixture_turn=False):
+        require(not _fixture_turn or (fixture is True and event_id is not None and available is not None and len(available)==1),"explicit targeted fixture turn required")
         with self.db() as c:
             if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1": return None
             if max_deliveries is not None:
@@ -163,7 +170,11 @@ class Queue:
             row=None
             from generation_ingress import managed
             for candidate in rows:
-                if managed(c,candidate["project"]):continue
+                if managed(c,candidate["project"]):
+                    if not _fixture_turn:continue
+                    from generation_turns import eligible
+                    if not eligible(c,candidate):continue
+                elif _fixture_turn:continue
                 if available is not None and candidate["url"] not in available:continue
                 if candidate["local_resume"]:
                     from cc_requests import resume_claim_allowed
@@ -173,10 +184,15 @@ class Queue:
             if row is None or (event_id is not None and row["id"]!=event_id):return None
             e=json.loads(row["body"]); lease=secrets.token_hex(24)
             watermark=c.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
+            attempt=None
+            if _fixture_turn:
+                from generation_turns import record_claim
+                attempt=record_claim(c,row,e,lease,watermark)
             c.execute("UPDATE events SET state='DISPATCHING',lease=?,claim_seq=?,detail=NULL WHERE id=?",(lease,watermark,row["id"]))
             c.execute("UPDATE agents SET state='DISPATCHING',correlation=? WHERE project=? AND id=?",(e["correlation_id"],row["project"],row["recipient"]))
             c.execute("INSERT INTO resource_locks SELECT resource,project,agent,? FROM resource_requirements WHERE project=? AND agent=?",(e["correlation_id"],row["project"],row["recipient"]))
             job={"event_id":row["id"],"project":row["project"],"lease":lease,"url":row["url"],"prompt":prompt(e)}
+            if attempt is not None:job["fixture_attempt"]=attempt
             if row["local_resume"]:
                 from cc_requests import record_resume_claim
                 record_resume_claim(c,row["id"])
@@ -190,14 +206,18 @@ class Queue:
             if release["sender"]==row["recipient"] and release_correlation(release)==sent["correlation_id"]:
                 return True
         return False
-    def finish(self,event,lease,outcome,reason=None):
+    def finish(self,event,lease,outcome,reason=None,*,_fixture_attempt=None):
         require(outcome in {"SENT","NOT_SENT","UNCERTAIN"},"invalid outcome")
         require(reason is None or reason in {"URL_MISMATCH","BUSY","EDITOR_NOT_UNIQUE_OR_VISIBLE","EDITOR_NOT_EDITABLE","DRAFT_PRESENT","INSERT_UNAVAILABLE","INSERT_FAILED","STATE_CHANGED","DRAFT_MISMATCH","SEND_NOT_READY","BUSY_TRANSITION","BUSY_TRANSITION_MISSING","TRANSPORT_ERROR","TRANSPORT_RESULT","TAB_NOT_READY","PRE_INJECTION_ERROR","POST_INJECTION_ERROR"},"invalid diagnostic reason")
         with self.db() as c:
             row=c.execute("SELECT * FROM events WHERE id=?",(event,)).fetchone()
             require(row is not None and row["state"]=="DISPATCHING" and secrets.compare_digest(row["lease"],lease),"invalid lease")
-            from generation_ingress import deny_managed
-            deny_managed(c,row["project"])
+            from generation_ingress import managed
+            if managed(c,row["project"]):
+                require(_fixture_attempt is not None,"managed finish requires explicit fixture attempt")
+                from generation_turns import settle
+                return settle(self,c,row,_fixture_attempt,outcome)
+            require(_fixture_attempt is None,"fixture attempt cannot settle legacy event")
             if row["local_resume"]:
                 from cc_requests import finish_resume
                 return finish_resume(self,c,row,outcome,reason)
@@ -211,7 +231,7 @@ class Queue:
             if astate=="IDLE":
                 self.release_resources(c,row["project"],row["recipient"],json.loads(row["body"])["correlation_id"])
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,outcome+(":"+reason if reason else "")))
-    def reconcile(self,event,outcome):
+    def reconcile(self,event,outcome,*,_fixture_attempt=None):
         require(outcome in {"SENT","NOT_SENT"},"invalid reconciliation")
         with self.db() as c:
             require(c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1","pause before reconciliation")
@@ -219,8 +239,12 @@ class Queue:
             require(r is not None and r["state"]=="UNCERTAIN","event is not uncertain")
             a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(r["project"],r["recipient"])).fetchone()
             require(a is not None and a["state"]=="UNCERTAIN","agent is not uncertain")
-            from generation_ingress import deny_managed
-            deny_managed(c,r["project"])
+            from generation_ingress import managed
+            if managed(c,r["project"]):
+                require(_fixture_attempt is not None,"managed reconcile requires explicit fixture attempt")
+                from generation_turns import settle
+                return settle(self,c,r,_fixture_attempt,outcome,reconciled=True)
+            require(_fixture_attempt is None,"fixture attempt cannot settle legacy event")
             if r["local_resume"]:
                 from cc_requests import reconcile_resume
                 return reconcile_resume(self,c,r,outcome)

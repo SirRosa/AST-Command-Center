@@ -36,7 +36,7 @@ def deny_managed(c,project):
 
 def project_row(c,project):
     row=c.execute("SELECT * FROM gi_projects WHERE project=?",(project,)).fetchone()
-    cc.require(row is not None and row["mode"]==MODE,"managed ingress configuration unavailable")
+    cc.require(row is not None and row["mode"] in (MODE,"FIXTURE_TURN_BINDING"),"managed ingress configuration unavailable")
     return row
 
 
@@ -164,7 +164,7 @@ def open_fixture(q,project,*,operator_confirmed=False):
             WHERE project=? AND epoch=? AND revoked=0""",(project,p["epoch"])).fetchone(),
             "no approved current grant")
         c.execute("UPDATE gi_projects SET gate=1 WHERE project=?",(project,))
-        return {"mode":MODE,"epoch":p["epoch"],"gate":"OPEN_ADMISSION_ONLY"}
+        return {"mode":p["mode"],"epoch":p["epoch"],"gate":"OPEN_ADMISSION_ONLY" if p["mode"]==MODE else "OPEN_FIXTURE_TURNS"}
 
 
 def close_fixture(q,project,*,operator_confirmed=False):
@@ -288,10 +288,12 @@ def guard(c,event,repo,body_digest,proof):
     cc.require(binding==pin.binding and source_digest(sources[0])==pin.source_digest==binding[4],
                "admission binding changed")
     generation,route,cid,epoch,sd=binding
-    cc.require(event["schema_version"]==2 and event["release_turn"] is False
-               and event["release_correlation_id"] is None
-               and event["type"] in ("TASK_ASSIGNED","REPORT_READY") and not event["requires_user"],
-               "turn/release binding not implemented")
+    from generation_turns import enabled
+    turn_mode=enabled(c,project)
+    allowed=("TASK_ASSIGNED","REPORT_READY") if not event["release_turn"] else (
+        ("REPORT_READY","CHECKPOINT_READY","TURN_RELEASED") if turn_mode else ())
+    cc.require(event["schema_version"]==2 and event["type"] in allowed
+               and not event["requires_user"],"unsupported managed event")
     cc.require(grant["project"]==project and grant["agent"]==event["sender"]
                and "send" in grant["actions"] and event["recipient"] in grant["recipients"]
                and event["type"] in grant["event_types"],"event outside grant")
