@@ -649,5 +649,51 @@ class PromotionTests(unittest.TestCase):
 
 
 
+    def test_preclaim_observation_cannot_authorize(self):
+        obs=self.obs()
+        id=self.promote(obs)
+        job=self.claim(obs,id=id)
+        self.assertIsNotNone(job)
+        self.assertFalse(self.authorize(job,obs))
+        self.assertTrue(self.authorize(job))
+        self.q.finish(id,job["lease"],"SENT")
+
+    def test_resume_target_discovery_and_pause(self):
+        self.assertEqual(self.q.resume_targets(),[dict(project="P",agent="W",url=self.url)])
+        self.q.pause(True)
+        self.assertEqual(self.q.resume_targets(),[])
+        self.q.pause(False)
+        self.q.pause_project("P",True)
+        self.assertEqual(self.q.resume_targets(),[])
+        self.q.pause_project("P",False)
+        id=self.promote()
+        self.assertEqual(self.q.resume_targets(),[dict(project="P",agent="W",url=self.url)])
+        job=self.claim(id=id)
+        self.assertEqual(self.q.resume_targets(),[])
+        self.q.finish(id,job["lease"],"NOT_SENT")
+        self.assertEqual(self.q.resume_targets(),[])
+
+    def test_upgrade_accepted_metadata_schema(self):
+        # Reconstruct the prior schema using real SQLite; no loss of existing intent.
+        with self.q.db() as c:
+            c.execute("DROP INDEX cc_resume_promoted_event")
+            c.execute("""CREATE TABLE previous_intents(
+                project TEXT NOT NULL, agent TEXT NOT NULL, release_id TEXT NOT NULL,
+                checkpoint TEXT, checkpoint_seq INTEGER, route_digest TEXT,
+                created REAL NOT NULL, expires REAL NOT NULL, state TEXT NOT NULL, reason TEXT,
+                PRIMARY KEY(project,agent,release_id), UNIQUE(checkpoint))""")
+            c.execute("""INSERT INTO previous_intents SELECT project,agent,release_id,checkpoint,checkpoint_seq,
+                         route_digest,created,expires,state,reason FROM cc_resume_intents""")
+            c.execute("DROP TABLE cc_resume_intents")
+            c.execute("ALTER TABLE previous_intents RENAME TO cc_resume_intents")
+        self.q=cc.Queue(self.db)
+        self.assertEqual(self.q.resume_targets(),[dict(project="P",agent="W",url=self.url)])
+        id=self.promote()
+        self.assertIsNotNone(id)
+        job=self.claim(id=id)
+        self.assertTrue(self.authorize(job))
+        self.q.finish(id,job["lease"],"SENT")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

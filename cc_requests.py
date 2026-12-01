@@ -77,7 +77,7 @@ def init_resume_metadata(c):
         reason TEXT, PRIMARY KEY(project,agent,release_id),
         UNIQUE(checkpoint))""")
     columns = {r[1] for r in c.execute("PRAGMA table_info(cc_resume_intents)")}
-    for name, kind in (("promoted_event", "TEXT"), ("generation", "TEXT"), ("authorized", "INTEGER NOT NULL DEFAULT 0")):
+    for name, kind in (("promoted_event", "TEXT"), ("generation", "TEXT"), ("authorized", "INTEGER NOT NULL DEFAULT 0"), ("claim_at", "REAL")):
         if name not in columns:
             c.execute("ALTER TABLE cc_resume_intents ADD COLUMN "+name+" "+kind)
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS cc_resume_promoted_event ON cc_resume_intents(promoted_event)")
@@ -310,6 +310,22 @@ def checkpoint_body(c, intent):
     return e
 
 
+def resume_targets(q):
+    """Internal monitor discovery only. No READY assertion and no dispatch."""
+    with q.db() as c:
+        if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]!="0":
+            return []
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cc_resume_intents'").fetchone():
+            return []
+        return [dict(row) for row in c.execute("""SELECT DISTINCT a.project,a.id AS agent,a.url
+                    FROM agents a JOIN cc_resume_intents i ON a.project=i.project AND a.id=i.agent
+                    WHERE i.state IN ('PENDING_APPROVAL','PROMOTED') AND i.expires>?
+                    AND a.state='IDLE' AND a.correlation IS NULL
+                    AND a.url LIKE 'http://127.0.0.1:%/fixture/%'
+                    AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=a.project)
+                    ORDER BY a.project,a.id""",(time.time(),))]
+
+
 def promote_resume(q, observation, *, lifecycle_clear=False, max_age=5.0):
     """Return one deterministic local event ID, or None. Idempotent under races.
     No CLI route to this hook. The trusted monitor must freshly observe the
@@ -399,6 +415,14 @@ def resume_claim_allowed(c,event,fixture,observation,lifecycle_clear,max_age):
     return check_resume(c,event,intent_for(c,event["id"]),observation,lifecycle_clear,max_age)
 
 
+def record_resume_claim(c,event_id):
+    # Called only by Queue.claim once the actual reservation exists, in the
+    # same transaction. An observation captured before claim cannot authorize.
+    updated=c.execute("UPDATE cc_resume_intents SET claim_at=? WHERE promoted_event=? AND state='PROMOTED' AND authorized=0",
+                      (time.monotonic(),event_id))
+    require(updated.rowcount==1,"missing resume intent")
+
+
 def authorize_resume(q,claim,observation,*,lifecycle_clear=False,max_age=5.0):
     """One-use pre-effect guard. False means no send. Persist authorization
     before returning True; crash after authorization remains UNCERTAIN.
@@ -415,6 +439,8 @@ def authorize_resume(q,claim,observation,*,lifecycle_clear=False,max_age=5.0):
         if a is None or claim.get("url")!=a["url"] or claim.get("prompt")!=prompt(json.loads(event["body"])):
             return False
         if not check_resume(c,event,intent,observation,lifecycle_clear,max_age,claimed=True):
+            return False
+        if intent["claim_at"] is None or observation.observed_at<=intent["claim_at"]:
             return False
         if q.released_after_claim(c,event):
             invalidate(c,intent,"COMPETING_RELEASE")

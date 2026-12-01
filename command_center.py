@@ -123,6 +123,9 @@ class Queue:
             seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
             c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(e["event_id"],"ingest:"+state)); return True
+    def resume_targets(self):
+        from cc_requests import resume_targets
+        return resume_targets(self)
     def promote_resume(self, observation, *, lifecycle_clear=False, max_age=5.0):
         from cc_requests import promote_resume
         return promote_resume(self, observation, lifecycle_clear=lifecycle_clear, max_age=max_age)
@@ -158,7 +161,10 @@ class Queue:
             c.execute("UPDATE agents SET state='DISPATCHING',correlation=? WHERE project=? AND id=?",(e["correlation_id"],row["project"],row["recipient"]))
             c.execute("INSERT INTO resource_locks SELECT resource,project,agent,? FROM resource_requirements WHERE project=? AND agent=?",(e["correlation_id"],row["project"],row["recipient"]))
             job={"event_id":row["id"],"project":row["project"],"lease":lease,"url":row["url"],"prompt":prompt(e)}
-            if row["local_resume"]:job["local_resume"]=True
+            if row["local_resume"]:
+                from cc_requests import record_resume_claim
+                record_resume_claim(c,row["id"])
+                job["local_resume"]=True
             return job
     def released_after_claim(self,c,row):
         if row["claim_seq"] is None:return False
