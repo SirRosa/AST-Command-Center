@@ -100,9 +100,12 @@ class Browser:
             for _ in range(150):
                 if portfile.exists():
                     break
-                if self.chrome.poll() is not None:
+                # Windows Chrome may hand off from its launcher process before port creation.
+                if os.name!="nt" and self.chrome.poll() is not None:
                     raise RuntimeError("isolated Chrome exited")
                 time.sleep(.1)
+            if not portfile.exists():
+                raise RuntimeError("isolated Chrome debug port unavailable")
             port,path=portfile.read_text().splitlines()[:2]
             self.bridge=subprocess.Popen([node,str(Path(__file__).with_name("bridge.cjs")),
                                           "ws://127.0.0.1:"+port+path],
@@ -277,8 +280,8 @@ class ContractTests(unittest.TestCase):
 class BrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp=tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.temp.cleanup)
+        cls.temp=tempfile.TemporaryDirectory(prefix="cc-a2-chrome-")
+        cls.addClassCleanup(cls.cleanup_profile)
         cls.server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
         cls.addClassCleanup(cls.server.server_close)
         cls.thread=threading.Thread(target=cls.server.serve_forever,daemon=True)
@@ -288,6 +291,17 @@ class BrowserTests(unittest.TestCase):
         cls.browser=Browser(cls.temp.name,cls.base)
         cls.addClassCleanup(cls.browser.close)
         print("ISOLATED_BROWSER",cls.browser.version,flush=True)
+
+    @classmethod
+    def cleanup_profile(cls):
+        for attempt in range(25):
+            try:
+                cls.temp.cleanup()
+                return
+            except PermissionError:
+                if attempt==24:
+                    raise
+                time.sleep(.2)
 
     def setUp(self):
         self.b=self.browser
