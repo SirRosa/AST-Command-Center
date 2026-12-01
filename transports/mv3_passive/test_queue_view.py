@@ -31,7 +31,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn("OTHER",json.dumps(v));self.assertNotIn("https://",json.dumps(v));self.assertNotIn("lease",json.dumps(v))
     def test_queue_uncertain_and_project_pause_preserved(self):
         self.q.pause(False);a=self.q.claim(available={B});self.assertIsNotNone(a)
-        self.q.finish(a["event_id"],a["lease"],"UNCERTAIN","fixture");self.q.pause_project(P,True);self.q.pause(True)
+        self.q.finish(a["event_id"],a["lease"],"UNCERTAIN","TRANSPORT_RESULT");self.q.pause_project(P,True);self.q.pause(True)
         v=self.view();self.assertTrue(v["project_paused"]);self.assertEqual(v["agents"][1]["state"],"UNCERTAIN");self.assertEqual(v["agents"][1]["uncertain"],1);self.assertEqual(v["agents"][1]["queued"],0)
     def test_reject_wrong_route_duplicate_and_wrong_project(self):
         bad=request();bad["agents"][0]["route_sha256"]=digest(C)
