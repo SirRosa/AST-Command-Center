@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** MVP 0.3 — CHAT-ONLY / DEC-005_ACCEPTED_SCOPED — 2026-12-01. Windows CI 46627639960: 243/243 PASS + HTTP/Service Worker; DEC-005 merged to main. DEC-006 lifecycle and telemetry reporting accepted separately offline, combined integration awaiting CC-D. REF03 manual reference accepted; MANUAL_ONLY; real readiness UNKNOWN_BLOCKED, auto transport NOT_RUN. Current assignments: [DEC-007](tasks/CC-DEC-007.md), [PROGRESS.md](PROGRESS.md), [operator instructions](OPERATOR.md).
+**Status:** MVP 0.3 — CHAT-ONLY / DEC-006_ACCEPTED_SCOPED — 2026-12-01. Windows CI 46629827123: 292/292 PASS + HTTP/Service Worker. DEC-006 lifecycle/reporting integrated on main, fixture only. REF03 manual reference accepted; MANUAL_ONLY; real readiness UNKNOWN_BLOCKED, auto transport NOT_RUN. Isolated ReMCP smoke conditionally authorized, not yet executed. Current assignments: [DEC-008](tasks/CC-DEC-008.md), [PROGRESS.md](PROGRESS.md), [operator instructions](OPERATOR.md).
 
 ## Cel
 
@@ -58,7 +58,7 @@ Zaimplementowane interfejsy (odbiór offline/fixture, nie produkcja):
 
 ## Kolejne wymagania użytkownika — telemetria kontekstu i cykl życia rozmów (2026-12-01)
 
-**Status: PARTIAL_OFFLINE_SCOPED.** Context telemetry base jest na main; reporting i fixture-only lifecycle na integration/cc-dec-006, oczekują wspólnej weryfikacji. Realna kalibracja, handoff i tworzenie chatów NOT_RUN. Aktualne przydziały w DEC-007 i PROGRESS.md; wymagania poniżej pozostają docelowe.
+**Status: PARTIAL_OFFLINE_SCOPED.** Context telemetry, reporting i fixture-only lifecycle zintegrowane na main, wspólne Windows CI PASS. Realna kalibracja, handoff i tworzenie chatów NOT_RUN. Aktualne przydziały w DEC-008 i PROGRESS.md; wymagania poniżej pozostają docelowe.
 
 ### 1. Context telemetry — estymacja ryzyka utraty kontekstu
 
@@ -114,7 +114,7 @@ Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center
 
 ### Historyczny plan realizacji — DEC-004 i dalsze zależności
 
-Historyczny plan zbiorczy DEC-004; nie jest aktualnym przydziałem ani zmianą uprawnień. Aktualne przydziały: [CC-DEC-007](tasks/CC-DEC-007.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
+Historyczny plan zbiorczy DEC-004; nie jest aktualnym przydziałem ani zmianą uprawnień. Aktualne przydziały: [CC-DEC-008](tasks/CC-DEC-008.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
 
 | Zakres | Stan i kolejność |
 |---|---|
