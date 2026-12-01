@@ -1,3 +1,44 @@
-# CC-A2 DEC-010 — GENERATION_CUTOVER (implementation checkpoint)
+# CC-A2 DEC-010 — GENERATION_CUTOVER
 
-Baseline `8f8dda2aba9558644bc7d338d047e9d49a9b54e6`, decision [CC-DEC-010](CC-DEC-010.md). Managed fixture-only handoff hooks in existing lifecycle/ingress; explicit managed_fixture=True, paused closed gate, exact admitted releasing checkpoint and settled attempt, atomic generation/route/grant/epoch switch. New gate remains closed. Fresh current approved grants for all project agents before reopening. Resume stays denied; actual managed dispatch, real routes/migration, deployment, P01 and PWG unchanged. Local slots unused. Windows targeted tests submitted; final verification pending. No claim of PASS before actual CI.
+**COMPLETE_OFFLINE_SCOPED / FIXTURE_TURN_BINDING / Windows CI SUCCESS.** Assignment [CC-DEC-010](CC-DEC-010.md), pinned baseline `8f8dda2aba9558644bc7d338d047e9d49a9b54e6`. No actual ChatGPT, browser transport, migration, production deployment, PWG or local slot use. Default legacy/manual retained. No P01 repetition. No changes to the integration branch, main, permanent workflow, or CC-C scope.
+
+## Delivered
+
+- `generation_cutover.py` adds trusted, fixture-only lifecycle hooks over the existing Queue SQLite transaction and logical agent registry, not a second routing/dispatch authority. Explicit managed_fixture=True on existing ChatLifecycle prepare/stage/activate/cancel/mark_uncertain; ordinary legacy methods cannot cross the managed fence. Initial enrollment into managed projects remains denied. Managed cutover requires FIXTURE_TURN_BINDING, global pause, closed ingress, project-wide quiescence, no unresolved leases/resources/attempts/resumes or competing pending handoffs. All registered routes remain loopback fixture routes.
+- Exact admitted CHECKPOINT_READY with release: verify trusted immutable Git bootstrap/checkpoint pins, approved source fingerprint, exact original receipt and pinned commit/path, predecessor generation/route, historical epoch, exact settled RELEASED one-shot attempt, matching DELIVERED inbound event digest/sequence/claim watermark/task/correlation, no newer activity. Merely published/unadmitted event, alternate pin, plain TURN_RELEASED, stale generation or unresolved effect cannot authorize handoff. Persist request/attempt/source/prepared epoch and completed epoch in append-only identity ledger `gc_handoffs`. Revalidate inside activation transaction after Git verification; stale prepared epoch rejects.
+- Atomic cutover: revoke all approved predecessor generation grants, advance project-wide epoch, keep gate closed and global pause, invalidate historical resume intents/tombstone admitted releasing checkpoints, retire predecessor, compare-and-swap existing agents.url, activate successor, append durable audit evidence. All writes in one Queue.db transaction; failed write rolls back entire cutover. No automatic route rollback after successful commit, no second agent row. Concurrent/repeated activation cannot repeat committed effect; exact replay while closed/quiescent can recognize prior activation. Existing admitted ordinary work, receipts, attempts, queue ordering and resource requirements preserved. New claim for previously admitted logical inbound work binds new recipient generation/epoch only after separately authorized fixture reopening; historical attempts are unchanged.
+- `generation_ingress.py`: closed gate and monotonic epoch remain authoritative admission fence. In turn mode opening now requires fresh approved send grants for **every** registered active fixture generation, independently checked against actual local policy and approved configured source, including successor. No agent self-provisioning or reusing old credential. Tentative open rolled back if any grant/config check fails; policy file is not atomically coupled to SQLite, so scoped admission independently revalidates it. Other projects and admission-only mode preserve existing behavior. Close/revoke result reports actual mode.
+- Uncertain staged successor blocks resolver/reopen; cancellation only through explicit operator no-external-effect reconciliation, no route/generation reuse. Epoch change invalidates pending activation; operator may cancel stale staged intent, not roll back committed handoff. No new managed resume support. Existing denied resume/ordinary dispatcher/real routes retained.
+
+## Closed-gate turn resolution
+If an exact release was already admitted before gate close, recorded attempt can still be settled by existing exact fixture finish/reconcile. SENT + admitted release closes turn; conflicting NOT_SENT -> UNCERTAIN, pause and retained logical resources; exact paused SENT reconciliation resolves. If gate closes/revocation occurs before release, later stale release is rejected. A confirmed NOT_SENT without release may cancel the one-shot attempt; SENT without previously admitted release remains WORKING. No synthetic release, force unlock, automatic reopen, retry or cutover. A WORKING turn without accepted release after revocation is deliberately BLOCKED; a separately authorized exact operator evidence/reconciliation protocol is required to resolve it. Do not equate fixture operator attestation, queue IDLE, or Git receipt with real UI readiness.
+
+## Verified evidence
+
+Windows GitHub Actions [46651395327](https://github.com/SirRosa/AST-Command-Center/actions/runs/46651395327), job 142656241438, SUCCESS. Exact tested checkout `f9ef5c7176680ce85f7f3d989e71a315fd5b9bef`, TESTED_SHA confirmed, 12/12 targeted tests PASS, 89.550 s, final OK, cleanup completed. Disposable local Git repositories, actual SQLite/scoped CLI on Windows runner; origin assertion substituted for fixture local remote, actual Git ancestry/pin operations. Reused accepted test setup/helpers, did not repeat prior accepted tests. No actual chat/credential or host action.
+
+| Evidence | Status |
+|---|---|
+| Exact checkpoint and settled-attempt binding; original pin/source only | PASS |
+| Unadmitted checkpoint and open-gate/nonexplicit handoff denied | PASS |
+| Atomic retirement, old grant revocation, route CAS and epoch advance; one active route | PASS |
+| Ordinary admitted work/history/receipts/attempts preserved, new-generation claim and release | PASS |
+| Old grant/event receipt and stale/wrong attempt rejected, new grant required | PASS |
+| Fresh grants for all current generations, missing policy grant prevents reopen | PASS |
+| Early release before close + exact SENT, or conflicting NOT_SENT then exact paused reconciliation | PASS |
+| Revoke while WORKING without release retains lock and blocks cutover/reopen | PASS |
+| Forced SQLite failure after epoch/revocation/route mutation rolls back entire transition | PASS |
+| Epoch changes during Git verification invalidate activation; stale intent cancellable | PASS |
+| Uncertain staging survives restart, explicit reconciliation, old route reservation non-reuse | PASS |
+| Concurrent cutover exactly once; durable idempotency; legacy resume remains denied | PASS |
+
+CC-D branch inspected during work: 261e83acfa418e8a74c68f867e7f8675130a10f8 had only permanent regression workflow and test_turn_surface_integration.py delta vs pinned baseline; its CI was still running. No overlapping core defect report or reliance on a future merge. Full combined regression not rerun under this assignment; integration owner to add test_generation_cutover to permanent Windows suite and verify exact merged tree with prior regression. Temporary branch-specific workflow removed after successful CI; only report/workflow delta after tested checkout.
+
+## Decisions and limitations
+
+- Project-wide quiescence and epoch fencing deliberately require fresh grants even for unchanged agents. This is conservative fixture policy, not a granular production revocation strategy. No external credential-file mutation by cutover; old policy entries may remain but cannot pass current DB fence. Reopen validates actual file at that moment, and admission revalidates again; trusted operator owns provisioning and changes while paused.
+- Application-level admission is not proof of actual conversation author or OS isolation. A currently authorized producer can explicitly admit a matching pinned v2 file authored by another holder of the shared GitHub account; receipt proves admission, not physical producer. No guarantee against arbitrary writes by the same OS account, stolen credentials, or trusted operator bypass. No older application version against managed database.
+- Real handoff, production migration, actual readiness and transport remain unverified. Resume is deliberately denied: requires durable checkpoint/attempt/target generation/epoch binding for local resume, atomic authorization/revalidation with turn ownership, one-shot outcome and rollback/reconciliation, and invalidation on cutover. No second queue or speculative READY. A closed gate with a WORKING turn lacking admitted release also needs separate exact operator reconciliation design, not a fabricated completion.
+- Mode remains fixture only, no live routes, MANUAL_ONLY; real readiness UNKNOWN_BLOCKED. User action not required; no local slots, ReMCP, browser, PWG or production effects. No changes to prior accepted P01 evidence.
+
+Final verification: branch ref and diff against assigned baseline and tested SHA.
