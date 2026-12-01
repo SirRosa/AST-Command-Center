@@ -28,6 +28,32 @@ Jedna lokalna aplikacja koordynująca Dyrygentów i Wykonawców korzystających 
 
 Przykładowe powiadomienia: „Agent GP010D ma do przedstawienia raport na GitHubie: [odnośnik do commita/pliku]” oraz „Twoje dalsze polecenia od Dyrygenta GP010 znajdują się na GitHubie: [odnośnik]”.
 
+## Kierunek proponowany przez użytkownika — komunikacja inicjowana przez agentów (2026-12-01)
+
+**Status: PLAN / NOT_IMPLEMENTED. Transport automatyczny: BLOCKED.** Rozwijamy istniejący Command Center, bez lokalnego LLM, bez nowego systemu kolejek i bez zmiany decyzji CHAT-ONLY. Użytkownik zatwierdził zapis koncepcji, nie uruchomienie autonomii ani zmianę warunków bezpieczeństwa.
+
+### Dwa wejścia skryptowe i wspólny monitoring
+
+Nazwy robocze (nie istniejące jeszcze interfejsy):
+
+- `send_message.py`: agent zapisuje raport, decyzję lub polecenie na GitHubie, weryfikuje commit i przed końcem odpowiedzi wywołuje przez ReMCP lokalny skrypt z identyfikatorem projektu, nadawcy, odbiorcy i referencją do zdarzenia/dokumentu. Command Center trwale przyjmuje żądanie, sprawdza routing oraz stan odbiorcy. Agent otrzymuje potwierdzenie przyjęcia do kolejki, nie musi czekać na reakcję odbiorcy. Dyrygent i Wykonawca korzystają z tego samego mechanizmu w obie strony. Przy braku potwierdzonego transportu przygotowuje się wiadomość do ręcznego przekazania.
+- `resume_agent.py`: jeśli agent zbliża się do własnego projektowego checkpointu 15 minut i musi zakończyć turę mimo niezakończonego zadania, zapisuje i weryfikuje checkpoint z następnym krokiem, po czym przez ReMCP rejestruje jednorazowe żądanie wznowienia własnej rozmowy przed końcem odpowiedzi. Niezależny lokalny proces pozostaje aktywny po zakończeniu wywołania. Po potwierdzeniu zwolnienia tury i gotowości rozmowy przygotowuje krótkie polecenie kontynuacji z odnośnikiem do checkpointu. Wysyłka automatyczna wyłącznie po potwierdzeniu dozwolonego i niezawodnego transportu; do tego czasu ręczne wznowienie. Nie jest to mechanizm obchodzenia limitów ChatGPT, resetowania limitów, automatycznego ponawiania po odmowie lub po ograniczeniu usługi. Zwykły zapis postępu nie wymusza zakończenia tury.
+- `agent_monitor.py`: jeden lekki proces lokalny dla wszystkich zarejestrowanych agentów, uruchamiany niezależnie od tur ChatGPT; obsługuje trwałe żądania, monitoruje techniczny stan gotowości i przekazuje je istniejącemu dispatcherowi/panelowi. Nie uruchamiać osobnego procesu na każdego agenta ani stale działającego LLM. Zachować istniejące SQLite, rejestr, pauzy, blokady, deduplikację i protokół zdarzeń v2; GitHub pozostaje źródłem prawdy. Wywołanie skryptu i polling GitHuba nie mogą tworzyć dwóch dostaw tego samego zdarzenia.
+
+### Niezmienniki i warunki wznowienia
+
+- Pracujący odbiorca: kolejka, bez wysyłki. Gotowy: dopuszczenie do dostarczenia tylko po sprawdzeniu poprawnego mapowania rozmowy, braku aktywnej tury i obowiązujących blokad. Stan nieznany, niepełny lub sprzeczny: wstrzymanie i ewentualna interwencja. Sam brak przycisku zatrzymania, upływ czasu lub commit raportu nie dowodzą zakończenia generowania. Nie odczytywać odpowiedzi ani prywatnych API.
+- Żądanie wznowienia dotyczy konkretnego checkpointu i konkretnej kończonej tury. Jednorazowe, trwałe, deduplikowane; stan RESUME_PENDING jest proponowanym stanem żądania, nie zmianą aktualnego enum agentów. Nie zastępuje wymaganego release_correlation_id. Nie wznawiać zakończonych, zablokowanych, anulowanych agentów, oczekujących na decyzję, ani po ograniczeniu usługi; nowsza decyzja/handoff lub ręczne wznowienie unieważnia stare żądanie. Kolizja raportu, polecenia i wznowienia wymaga uzgodnionego priorytetu; nie wysyłać dwóch tur równocześnie.
+- Po niepewnym dostarczeniu nie ponawiać automatycznie; zachować istniejącą rekoncyliację. Ograniczony czas ważności żądań, globalna/projektowa pauza i ręczne anulowanie. Głos tylko gdy potrzebna interwencja. Raport nie zwalnia fizycznego slotu pulpitu.
+- Bez przejmowania fokusu i wejść użytkownika jako domyślny wymóg; jeżeli nie można tego zapewnić, użyć panelu i ręcznego przekazania. ReMCP jest narzędziem wywołania skryptu, nie dowodem dopuszczalności transportu. Dotychczasowy zakaz uruchamiania legacy live pozostaje w mocy.
+
+### Kryteria następnego PoC (propozycja, nie autoryzacja live)
+
+1. Odbiór istniejącego panelu ręcznego zgodnie z PROGRESS.md; izolowany projekt testowy, bez PWG v3.
+2. Fixture: dwukierunkowa komunikacja, zajęty odbiorca, duplikaty, restart procesu, nieznany stan, jednorazowe wznowienie po zwolnieniu tury, brak wznowienia po zakończeniu/blokadzie/anulowaniu, ręczne wznowienie i niepewne dostarczenie. Brak zapisu do rzeczywistych rozmów.
+3. Potwierdzić wspierany/dozwolony mechanizm transportu i możliwość niezależnej weryfikacji gotowości; dopiero po odrębnej autoryzacji wykonać ograniczony rzeczywisty PoC dwóch testowych rozmów: raport → decyzja → kolejne zadanie oraz checkpoint → koniec tury → pojedyncze wznowienie. Sprawdzić brak przejęcia fokusu, kolizji i powtórek. Jeśli brak transportu, pozostawić BLOCKED i tryb ręczny.
+4. Nie wdrażać do PWG v3 na podstawie fixture. Dyrygent ustala minimalny zakres implementacji po rozstrzygnięciu transportu; nie powtarzać zaakceptowanych testów bez potrzeby.
+
 ## Niezbędne funkcje pierwszej wersji
 
 - Rejestr projektów, Dyrygentów i Wykonawców; stabilny klucz project_id/agent_id oraz lokalne mapowanie na identyfikator/URL rozmowy. Tytuł czatu jest etykietą, nie kluczem routingu. Tworzenie nowych rozmów, nadawanie dokładnej nazwy i ponowne używanie istniejących; zweryfikować możliwości adaptera w Chrome.
