@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** MVP 0.3 — CHAT-ONLY / DEC-006_ACCEPTED_SCOPED + ISOLATED_REMCP_SMOKE_ACCEPTED_RUNTIME_SCOPED — 2026-12-01. Windows CI 46629827123: 292/292 PASS + HTTP/Service Worker. Actual Windows ReMCP fixture smoke: 10 checks PASS, reported cleanup PASS. Generation ingress base: 18/18 targeted CI, integration pending. REF03 manual reference accepted; MANUAL_ONLY; real readiness UNKNOWN_BLOCKED, auto transport NOT_RUN. Current assignments: [DEC-009](tasks/CC-DEC-009.md), [PROGRESS.md](PROGRESS.md), [operator instructions](OPERATOR.md).
+**Status:** MVP 0.3 — CHAT-ONLY / DEC-008_ACCEPTED_SCOPED + P01_MANUAL_ROUNDTRIP_ACCEPTED — 2026-12-01. Windows CI 46637767039: 314/314 PASS + HTTP/Service Worker. Actual GitHub/ReMCP manual P01 task/report cycle PASS (operator-attested receipts, W release, cleanup); automatic transport NOT_RUN, real readiness UNKNOWN_BLOCKED. Generation turn binding: 14/14 targeted CI, integration pending. MANUAL_ONLY. Current assignments: [DEC-010](tasks/CC-DEC-010.md), [PROGRESS.md](PROGRESS.md), [operator instructions](OPERATOR.md).
 
 ## Cel
 
@@ -58,7 +58,7 @@ Zaimplementowane interfejsy (odbiór offline/fixture, nie produkcja):
 
 ## Kolejne wymagania użytkownika — telemetria kontekstu i cykl życia rozmów (2026-12-01)
 
-**Status: PARTIAL_OFFLINE_SCOPED.** Context telemetry, reporting i fixture-only lifecycle zintegrowane na main, wspólne Windows CI PASS. Realna kalibracja, handoff i tworzenie chatów NOT_RUN. Aktualne przydziały w DEC-009 i PROGRESS.md; wymagania poniżej pozostają docelowe.
+**Status: PARTIAL_OFFLINE_SCOPED.** Context telemetry, reporting i fixture-only lifecycle zintegrowane na main, wspólne Windows CI PASS. Realna kalibracja, handoff i tworzenie chatów NOT_RUN. Aktualne przydziały w DEC-010 i PROGRESS.md; wymagania poniżej pozostają docelowe.
 
 ### 1. Context telemetry — estymacja ryzyka utraty kontekstu
 
@@ -141,7 +141,7 @@ Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center
 
 ### Historyczny plan realizacji — DEC-004 i dalsze zależności
 
-Historyczny plan zbiorczy DEC-004; nie jest aktualnym przydziałem ani zmianą uprawnień. Aktualne przydziały: [CC-DEC-009](tasks/CC-DEC-009.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
+Historyczny plan zbiorczy DEC-004; nie jest aktualnym przydziałem ani zmianą uprawnień. Aktualne przydziały: [CC-DEC-010](tasks/CC-DEC-010.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
 
 | Zakres | Stan i kolejność |
 |---|---|
