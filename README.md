@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** MVP 0.3 — CHAT-ONLY / PARTIAL — 2026-11-30. Panel ręczny CC-B i zabezpieczenie starego transportu CC-A zintegrowane w repo; odbiór rzeczywistych rozmów NOT_RUN, automatyczny transport BLOCKED. [Instrukcja panelu](OPERATOR.md). Zainstalowane rozszerzenie przeszło rzeczywisty test dostarczenia do ukrytej karty lokalnej; automatyczna komunikacja z zalogowanym ChatGPT nie została jeszcze zweryfikowana. Szczegóły: [MVP-CHECKPOINT.md](MVP-CHECKPOINT.md).
+**Status:** MVP 0.3 — CHAT-ONLY / FINAL_INTEGRATION_ACCEPTED_SCOPED — 2026-12-01. Kod panelu, kolejki, skryptów komunikacji i wznowienia oraz monitora i portu MV3 zintegrowany na main. Windows CI 46615933043: 166/166 PASS + HTTP/Service Worker; pełny cykl wyłącznie izolowany fixture. Domyślnie MANUAL_ONLY; rzeczywista gotowość i automatyczny transport ChatGPT niezweryfikowane, brak wdrożenia. [Instrukcja panelu](OPERATOR.md), [aktualny stan](PROGRESS.md), [raport integracji](tasks/CC-D-Integration-Delivery.md).
 
 ## Cel
 
