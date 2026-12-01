@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "CC-A2 isolated fixture port",
+  "version": "0.2.0",
+  "description": "Loopback-only test transport. No ChatGPT access.",
+  "permissions": [
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  }
+}
