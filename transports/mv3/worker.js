@@ -34,7 +34,7 @@ async function execute(r) {
     if (!t || expired(r)) return reject(a);
     const check = await resolve(a.url);
     if (!check || check.id !== t.id || expired(r)) return reject(a);
-    let injection = {tabId:t.id,frameIds:[0]}, args = {...a};
+    let injection = {tabId:t.id,frameIds:[0]}, args = {...a,rpcDeadline:r.deadline};
     if (a.action === "deliver") {
       // The adapter compares opaque generations. Bind the generation to the
       // exact browser document too, so reload or tab replacement cannot alias it.

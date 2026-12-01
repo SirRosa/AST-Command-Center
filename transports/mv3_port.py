@@ -91,7 +91,11 @@ class MV3Port:
                   "targets": [{"url": t.url, "project": t.project, "agent": t.agent}
                               for t in self.targets.values()]}
         (p / "config.js").write_text("const CONFIG = " + json.dumps(config) + ";\n", encoding="utf-8")
-        (p / "fixture.js").write_text("const runFixture = " + _SCRIPT + ";\n", encoding="utf-8")
+        (p / "fixture.js").write_text(
+            'const runFixture = (a) => { if (Date.now() >= a.rpcDeadline) '
+            'return a.action === "deliver" ? {outcome:"NOT_SENT",reason:"STATE_CHANGED"} '
+            ': {state:"UNKNOWN",reason:"TAB_NOT_READY"}; return (' + _SCRIPT + ')(a); };\n',
+            encoding="utf-8")
         return p
 
     def _take(self):
