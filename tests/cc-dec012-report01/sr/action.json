@@ -1,0 +1,41 @@
+{
+  "project_id": "CC-DEC012-REPORT-01",
+  "task_id": "P01",
+  "sender": "S",
+  "recipient": "R",
+  "event_id": "report01-sr-message",
+  "correlation_id": "report01-sr-turn",
+  "contract_sha": "a000fc6b9036476ef21370d2cc9cf42612b46cc0",
+  "message_commit": "5fbb91684467fa8c44ba59ab2374054fd6060502",
+  "message_sha256": "a7aa5fa010fbeaf204473dffa26cffd929d51155f487e3fd29889b6eb3f8de86",
+  "nonce_sha256": "8ef25d3c1a3a09a2989fe44203dadae1a87e9f5cd558d50e33e6daa15fd7b9c7",
+  "intent_commit": "10b4e9c290ca6bedcc015d68a38410dd3239d722",
+  "attempt": 1,
+  "invocation_reference": {
+    "tool": "ReMCP",
+    "session_pid": 15288,
+    "exit_code": 0,
+    "runtime_ms": 95705
+  },
+  "implementation_sha": "c4efe3e59064b0f6db5dd91db815c372659ba420",
+  "observed_result": {
+    "taken": false,
+    "result": null,
+    "status": "NOT_SENT",
+    "os_foreground_sample": {
+      "samples": 1585,
+      "changes": 5,
+      "available": true
+    },
+    "nonce_file_absent": true
+  },
+  "exact_target_verified": null,
+  "user_authorized": true,
+  "composer_idle_empty_verified": null,
+  "no_physical_input": true,
+  "no_manual_relay": true,
+  "no_retry": true,
+  "cleanup_status": "SERVER_EXITED_NONCE_ABSENT; EXTENSION_AND_CONFIG_CLEANUP_PENDING",
+  "status": "NOT_SENT",
+  "evidence_limits": "No command was taken; no composition or Send was invoked by this server. Actual browser arm and cause of missing take unverified. OS foreground changes observed but their cause is not established."
+}
