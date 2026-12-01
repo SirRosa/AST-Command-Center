@@ -11,7 +11,8 @@ const DYNAMIC_EVENTS=Object.freeze({
 });
 const TEMP_KEY="ccTemporaryOwnerV017", LOST_KEY="ccTemporaryLostV017", SEEN_KEY="ccTemporarySeenV017";
 const lostInMemory=new Set();
-const hex40=x=>typeof x==="string"&&/^[a-f0-9]{40}$/.test(x);
+const hex40=x=>typeof x==="string"&&/^[a-f0-9]{40}$/.test(x)&&!/^0+$/.test(x);
+let pendingRemoval=null;
 async function tempRead(k){return (await chrome.storage.session.get(k))[k];}
 async function tempWrite(k,v){await chrome.storage.session.set({[k]:v});}
 function dynamicOffer(o,allowlist){
@@ -20,7 +21,7 @@ function dynamicOffer(o,allowlist){
  return s.project===o.project&&s.recipient===o.recipient&&s.correlation===o.correlation_id&&allowlist.find(x=>x.id===o.recipient)?.route===o.route;
 }
 function coreOffer(o){const {nonce,...rest}=o;return rest;}
-function sameOwner(a,b){return a&&b&&a.event_id===b.event_id&&a.nonce===b.nonce&&a.tabId===b.tabId&&a.windowId===b.windowId;}
+function sameOwner(a,b){return a&&b&&["project","recipient","event_id","correlation_id","route","nonce","tabId","windowId","documentId","request_id"].every(k=>a[k]===b[k]);}
 async function rememberLost(tabId){
  // Revoke in memory immediately; persist separately so a racing ownership
  // update cannot erase this revocation.
@@ -38,7 +39,10 @@ function registerTemporaryListeners(){
  chrome.tabs.onDetached.addListener(id=>{void rememberLost(id);});
  chrome.tabs.onAttached.addListener(id=>{void rememberLost(id);});
  chrome.tabs.onReplaced.addListener((_added,removed)=>{void rememberLost(removed);});
- chrome.tabs.onRemoved.addListener(id=>{void rememberLost(id);});
+ chrome.tabs.onRemoved.addListener((id,info)=>{
+  if(pendingRemoval&&id===pendingRemoval.tabId&&info?.windowId===pendingRemoval.windowId&&info.isWindowClosing===false)pendingRemoval.confirmed=true;
+  void rememberLost(id);
+ });
  chrome.tabs.onUpdated.addListener((id,change)=>{
   if(Object.hasOwn(change,"pinned")&&change.pinned===true){void rememberLost(id);return;}
   if(Object.hasOwn(change,"url")){
@@ -118,10 +122,11 @@ async function openTemporary(o,allowlist,origin){
 }
 function validCloseProof(p,owner){
  return p&&Object.keys(p).sort().join(",")==="correlation_id,event_id,nonce,project,receipt_commit,recipient,release_commit,route"&&
- p.project===owner.project&&p.recipient===owner.recipient&&p.event_id===owner.event_id&&p.correlation_id===owner.correlation_id&&p.route===owner.route&&p.nonce===owner.nonce&&hex40(p.receipt_commit)&&hex40(p.release_commit);
+ p.project===owner.project&&p.recipient===owner.recipient&&p.event_id===owner.event_id&&p.correlation_id===owner.correlation_id&&p.route===owner.route&&p.nonce===owner.nonce&&hex40(p.receipt_commit)&&hex40(p.release_commit)&&p.receipt_commit!==p.release_commit;
 }
 async function closeTemporary(owner,proof,origin){
  if(owner?.state!=="SENT"||!owner.documentId||!validHex(owner.request_id,32)||!validCloseProof(proof,owner))return "TEMP_CLOSE_PROOF_REJECTED";
+ let removalRequested=false;
  try{
   await exactOwner(owner,origin);
   // A verified independent receipt plus the matching release is necessary
@@ -136,16 +141,24 @@ async function closeTemporary(owner,proof,origin){
   await exactOwner(owner,origin);
   await tempWrite(TEMP_KEY,{...owner,state:"CLOSING"});
   await exactOwner(owner,origin);
-  // Only this extension-created, unchanged, inactive, unpinned tab.
+  // Require both a resolved removal request and the corresponding native
+  // removal event. An arbitrary tabs.get exception is not closure evidence.
+  // CLOSING persists if the worker dies or evidence is incomplete.
+  pendingRemoval={tabId:owner.tabId,windowId:owner.windowId,confirmed:false};
+  removalRequested=true;
   await chrome.tabs.remove(owner.tabId);
-  try{await chrome.tabs.get(owner.tabId);return "TEMP_CLOSE_UNVERIFIED";}catch(_){}
+  if(!pendingRemoval.confirmed)return "TEMP_CLOSE_UNVERIFIED";
+  await tempWrite(TEMP_KEY,{...owner,state:"CLOSED_PENDING_ACK"});
+ }catch(_){return removalRequested?"TEMP_CLOSE_UNVERIFIED":"TEMP_CLOSE_BLOCKED_KEEP_TAB";}
+ finally{pendingRemoval=null;}
+ // Ownership stays as a blocking tombstone until explicit broker ACK.
+ // Unknown ACK is never a reason to admit another task.
+ try{
+  const a=await testRpc("/temporary-closed",{event_id:owner.event_id,nonce:owner.nonce});
+  if(a?.accepted!==true)return "TEMP_CLOSED_ACK_UNKNOWN";
   await tempWrite(TEMP_KEY,null);
-  // Revocation and consumed event remain, even if acknowledgement fails.
-  try{
-   const a=await testRpc("/temporary-closed",{event_id:owner.event_id,nonce:owner.nonce});
-   return a?.accepted===true?"TEMP_CLOSED_CONFIRMED":"TEMP_CLOSED_ACK_UNKNOWN";
-  }catch(_){return "TEMP_CLOSED_ACK_UNKNOWN";}
- }catch(_){return "TEMP_CLOSE_BLOCKED_KEEP_TAB";}
+  return "TEMP_CLOSED_CONFIRMED";
+ }catch(_){return "TEMP_CLOSED_ACK_UNKNOWN";}
 }
 async function temporaryCycle(allowlist,origin){
  if(allowlist.length!==2||allowlist.map(x=>x.id).sort().join(",")!=="A,B"||!await chrome.permissions.contains(origin))return null;

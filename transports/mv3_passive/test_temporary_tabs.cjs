@@ -18,7 +18,7 @@ function harness(opts={}){
    query:async({url})=>[...tabs.values()].filter(x=>url.includes(x.url)||url.includes(x.pendingUrl)),
    get:async id=>{if(!tabs.has(id))throw Error("TAB_NOT_FOUND");return {...tabs.get(id)};},
    create:async v=>{trace.push("create");assert.equal(v.active,false);assert.equal(v.url,A);assert.equal(v.windowId,7);created++;const x=t(9,A,opts.badLoad?{url:"https://chatgpt.com/"}:{});tabs.set(9,x);return {...x};},
-   remove:async id=>{trace.push("remove");assert.equal(id,9);closed++;tabs.delete(id);},
+   remove:async id=>{trace.push("remove");assert.equal(id,9);closed++;tabs.delete(id);if(!opts.noRemovedEvent)events.removed(id,{windowId:opts.wrongRemovedWindow?8:7,isWindowClosing:!!opts.windowClosing});},
    onActivated:on("activated"),onDetached:on("detached"),onAttached:on("attached"),onReplaced:on("replaced"),onRemoved:on("removed"),onUpdated:on("updated")
   },
   storage:{session:{get:async()=>structuredClone(store),set:async v=>Object.assign(store,structuredClone(v))}},
@@ -36,7 +36,7 @@ function harness(opts={}){
   const p=url.slice(CFG.endpoint.length),body=JSON.parse(init.body);trace.push(p);let v;
   if(p==="/temporary-offer")v=opts.offer||offer;
   else if(p==="/temporary-close")v=opts.proof||{};
-  else if(p==="/temporary-closed"){assert.equal(body.event_id,offer.event_id);assert.equal(body.nonce,offer.nonce);v={accepted:true};}
+  else if(p==="/temporary-closed"){assert.equal(body.event_id,offer.event_id);assert.equal(body.nonce,offer.nonce);v={accepted:!opts.closeNoAck};}
   else if(p==="/observe")v={accepted:true};
   else if(p==="/poll"){polls++;const {nonce,...core}=offer;v={request:polls===1?null:{...core,binding:body.binding,request_id:"a".repeat(32),prompt,prompt_sha256:digest,deadline:Date.now()+15000}};}
   else if(p==="/authorize")v={allowed:!opts.deny};
@@ -88,4 +88,27 @@ test("wrong completion proof, user activation, navigation, duplicate or changed 
 test("untracked or interrupted tab creation is never guessed or repeated",async()=>{
  const h=harness({store:{ccTemporaryOwnerV017:{...offer,state:"OPENING",tabId:null},ccTemporarySeenV017:{"v016-ba":offer.nonce}}});
  assert.equal(await h.run(),"TEMP_BLOCKED_PRIOR_STATE");assert.deepEqual(h.stats(),{created:0,closed:0,sent:0});
+});
+
+test("zero and identical proof pins cannot authorize closure",async()=>{
+ for(const bad of [{receipt_commit:"0".repeat(40)},{release_commit:"b".repeat(40)}]){
+  const h=harness();await h.run();h.opts.proof={...proof(),...bad};
+  assert.equal(await h.run(),"TEMP_AWAITING_RELEASE");assert.equal(h.stats().closed,0);
+ }
+});
+test("missing or wrong removal event retains blocking CLOSING state",async()=>{
+ for(const opts of [{noRemovedEvent:true},{wrongRemovedWindow:true},{windowClosing:true}]){
+  const h=harness(opts);await h.run();h.opts.proof=proof();
+  assert.equal(await h.run(),"TEMP_CLOSE_UNVERIFIED");
+  assert.equal(h.store.ccTemporaryOwnerV017.state,"CLOSING");
+  assert.ok(!h.trace.includes("/temporary-closed"));
+  assert.equal(await h.run(),"TEMP_BLOCKED_PRIOR_STATE");assert.equal(h.stats().created,1);
+ }
+});
+test("unknown closure acknowledgement blocks next task",async()=>{
+ const h=harness({closeNoAck:true});await h.run();h.opts.proof=proof();
+ assert.equal(await h.run(),"TEMP_CLOSED_ACK_UNKNOWN");
+ assert.equal(h.store.ccTemporaryOwnerV017.state,"CLOSED_PENDING_ACK");
+ h.opts.offer={...offer,project:"CC-DYNAMIC-AB-V017",event_id:"v017-start",correlation_id:"v017-start-turn"};
+ assert.equal(await h.run(),"TEMP_BLOCKED_PRIOR_STATE");assert.equal(h.stats().created,1);
 });
