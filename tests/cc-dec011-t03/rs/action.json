@@ -1,0 +1,44 @@
+{
+  "project_id": "CC-DEC011-T03",
+  "task_id": "T03",
+  "sender": "R",
+  "recipient": "S",
+  "event_id": "t03-rs-challenge",
+  "correlation_id": "t03-rs-turn",
+  "contract_sha": "d170946e8f4d59f184d118c94203cdea001d8678",
+  "intent_commit": "289b9954cafcb238191ce773da4073067c875099",
+  "nonce_sha256": "ab0af194ef9c16846435ba27a0397af0fc3985916cbd4ec2f869ec63aa258534",
+  "attempt": 1,
+  "invocation_reference": {
+    "tool": "ReMCP",
+    "session_pid": 19200,
+    "exit_code": 0,
+    "runtime_ms": 3979
+  },
+  "implementation_sha": "0a94c945a489ddd561239ff280b21399f137396c",
+  "observed_result": {
+    "taken": true,
+    "result": {
+      "background": true,
+      "compositionAttempted": true,
+      "reason": "SEND_CLICK_RETURNED",
+      "sendInvoked": true,
+      "status": "INPUT_ACTION_CONFIRMED"
+    },
+    "status": "INPUT_ACTION_CONFIRMED",
+    "os_foreground_sample": {
+      "samples": 60,
+      "changes": 0,
+      "available": true
+    }
+  },
+  "exact_target_verified": true,
+  "user_authorized": true,
+  "composer_idle_empty_verified": true,
+  "no_physical_input": true,
+  "no_manual_relay": true,
+  "no_retry": true,
+  "cleanup_status": "SERVER_EXITED_NONCE_ABSENT; EXTENSION_AND_CONFIG_CLEANUP_PENDING_A3",
+  "status": "INPUT_ACTION_CONFIRMED",
+  "evidence_limits": "Target and composer checks scoped to pinned worker guard; OS foreground sampled, not continuous; recipient receipt not verified by sender."
+}
