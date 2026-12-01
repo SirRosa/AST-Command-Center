@@ -1,0 +1,12 @@
+{
+  "project_id": "CC-DEC011-T03",
+  "task_id": "T03",
+  "sender": "R",
+  "recipient": "S",
+  "event_id": "t03-rs-challenge",
+  "correlation_id": "t03-rs-turn",
+  "contract_sha": "d170946e8f4d59f184d118c94203cdea001d8678",
+  "nonce_sha256": "ab0af194ef9c16846435ba27a0397af0fc3985916cbd4ec2f869ec63aa258534",
+  "attempt": 1,
+  "status": "INTENT_ONLY"
+}
