@@ -56,6 +56,7 @@ class ResumeHooks(Protocol):
     observations, priority conflicts, expiry, cancellation and generation
     drift. No external effects. Normal events still use the existing Queue.
     """
+    def targets(self, queue: Queue) -> list[Target]: ...
     def promote(self, queue: Queue, observation: Observation) -> None: ...
     def claim(self, queue: Queue, observation: Observation, event_id: str,
               max_deliveries: int | None) -> dict | None: ...
@@ -83,6 +84,12 @@ class QueueResumeHooks:
             return self.lifecycle_clear(observation) is True
         except Exception:
             return False
+
+    def targets(self, queue):
+        if self.lifecycle_clear is None:
+            return []
+        return [Target(row["project"], row["agent"], row["url"])
+                for row in queue.resume_targets()]
 
     def promote(self, queue, observation):
         if self._clear(observation):
@@ -184,8 +191,8 @@ class Monitor:
             return candidates
 
     def _promote_ready(self):
-        # A resume intent may exist without a queued event. Only query idle,
-        # unpaused fixture targets; CC-C decides if there is an intent.
+        # A resume intent may exist without a queued event. Discover only
+        # C's pending targets, not every agent. C owns intent eligibility.
         if self.resume_hooks is None:
             return
         with self.queue.db() as c:
@@ -193,13 +200,22 @@ class Monitor:
                 return
             if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone():
                 return
-            rows = c.execute("""SELECT project,id,url FROM agents a
-                WHERE state='IDLE' AND correlation IS NULL
-                AND url LIKE 'http://127.0.0.1:%/fixture/%'
-                AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=a.project)
-                ORDER BY project,id""").fetchall()
-        for row in rows:
-            target = Target(row["project"], row["id"], row["url"])
+        seen = set()
+        for target in self.resume_hooks.targets(self.queue):
+            if not isinstance(target, Target) or target in seen:
+                continue
+            seen.add(target)
+            with self.queue.db() as c:
+                row = c.execute("""SELECT 1 FROM agents a
+                    WHERE a.project=? AND a.id=? AND a.url=?
+                    AND a.state='IDLE' AND a.correlation IS NULL
+                    AND a.url LIKE 'http://127.0.0.1:%/fixture/%'
+                    AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=a.project)
+                    AND (SELECT value FROM settings WHERE key='paused')='0'
+                    AND NOT EXISTS (SELECT 1 FROM events WHERE state='DISPATCHING')""",
+                    (target.project, target.agent, target.url)).fetchone()
+            if row is None:
+                continue
             obs, started = self._observe(target)
             if obs is not None and self._ready(obs, target, started):
                 # Promotion must atomically recheck pause, route and freshness.
