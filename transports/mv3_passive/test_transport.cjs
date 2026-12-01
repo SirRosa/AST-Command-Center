@@ -12,7 +12,7 @@ function harness(opts={}){
  let poll=0,checked=0;
  const chrome={
   permissions:{contains:async()=>opts.permission!==false},
-  tabs:{query:async()=>{checked++;return [{id:1,url:A,windowId:7,status:"complete",active:opts.foreground===true||(opts.drift&&checked>1)}, {id:2,url:B,windowId:opts.separate?8:7,status:"complete",active:false}]}},
+  tabs:{query:async()=>{checked++;return [{id:1,url:A,windowId:7,status:"complete",active:opts.foreground===true||(opts.drift===true&&checked>1)}, {id:2,url:B,windowId:opts.separate?8:7,status:"complete",active:false}]}},
   storage:{session:{get:async()=>structuredClone(store),set:async x=>Object.assign(store,structuredClone(x))}},
   scripting:{executeScript:async ({target,args})=>{
    assert.equal(target.tabId,1);
