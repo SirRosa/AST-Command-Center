@@ -1,0 +1,24 @@
+name: CC-D fixture verification
+on:
+  push:
+    branches: [work/cc-d-monitor]
+    paths:
+      - agent_monitor.py
+      - test_agent_monitor.py
+      - .github/workflows/cc-d-fixture.yml
+permissions:
+  contents: read
+jobs:
+  fixture:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -B -m unittest -v test_agent_monitor test_command_center test_turn_cycle test_recovery test_resources
+      - run: python -B agent_monitor.py
