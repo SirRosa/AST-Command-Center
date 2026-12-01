@@ -1,0 +1,51 @@
+{
+  "project_id": "CC-DEC012-REGISTERED-P03",
+  "task_id": "P03",
+  "event_id": "cc-reg-p03-check",
+  "correlation_id": "cc-reg-p03-check-turn",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "event_commit": "718069e5a36b5c68f5c6d4fd6254667bfb3d845e",
+  "document_commit": "b1a432db5fe7576fec7b7425bcf3c9cf9d30712c",
+  "runner_commit": "e52b468b04f5ccadcac66f4a2d71e301a4663ce6",
+  "attempt": 1,
+  "invocation": {
+    "tool": "ReMCP",
+    "pid": 17948,
+    "exit_code": 0,
+    "runtime_ms": 39933
+  },
+  "observed": {
+    "event_id": "cc-reg-p03-check",
+    "correlation_id": "cc-reg-p03-check-turn",
+    "direction": "sr",
+    "prompt_sha256": "adfb85e3cfe878ab7abc06d4af64f7e888689b3dda2a8dc28adb36b9e230e3e8",
+    "scope": "ISOLATED_LIVE_BROWSER_TEST",
+    "queue_state": "UNCERTAIN",
+    "input_status": "UNCERTAIN",
+    "reason": "TRANSPORT_RESULT",
+    "diagnostics": {
+      "stage": "RESULT_RECEIVED",
+      "observation": "BINDING_OBSERVED",
+      "contacts": 2,
+      "polls": 2,
+      "taken": true,
+      "authorization_called": true,
+      "authorization_granted": true,
+      "result_received": true,
+      "transport_result": {
+        "background": true,
+        "compositionAttempted": true,
+        "reason": "DRAFT_MARKUP_UNSUPPORTED",
+        "sendInvoked": false,
+        "status": "UNCERTAIN"
+      }
+    },
+    "paused": true,
+    "persisted_event_state": "UNCERTAIN",
+    "claim_recorded": true
+  },
+  "receipt_verified": false,
+  "no_retry": true,
+  "limitations": "Exact composer markup not captured. Composition attempted, Send not invoked, possible residual draft. P02 remains separately uncertain."
+}
