@@ -1,0 +1,32 @@
+{
+  "project_id": "CC-DEC011-T01",
+  "task_id": "T01",
+  "sender": "S",
+  "recipient": "R",
+  "event_id": "t01-sr-challenge",
+  "correlation_id": "t01-sr-turn",
+  "contract_sha": "1732ee7d80068ded636dc51f82c35da81c6e3368",
+  "intent_commit": "1e395af93acdaa66414e2e3e2151cc9488fd82e9",
+  "nonce_sha256": "3f83a055869b29494814691bc998e457da839eda130cc8abd15171f6c06a599b",
+  "attempt": 1,
+  "invocation_reference": {
+    "tool": "ReMCP start_process/read_process_output",
+    "pid": 25900,
+    "exit_code": 0,
+    "pre_execution_parser_failure": {
+      "pid": 14060,
+      "exit_code": 1,
+      "no_ui_effect": true
+    }
+  },
+  "observed_result": "PREFLIGHT_PASS: EXACT_ROUTE; UNIQUE_EMPTY_COMPOSER; USER_IDLE_CONFIRMATION; BACKGROUND. SETVALUE_RETURNED. STOP_STAGE=COMPOSITION_ATTEMPT; REASON=FOREGROUND_CHANGED; FOREGROUND_UNCHANGED=False; NONCE_FILE_ABSENT=True; COMPOSE_RETURNED=True; INVOKE_RETURNED=False. Later window enumeration: R inactive/minimized, S-side Chrome active. No draft readback or Send invocation; potential unsent draft mutation. No receiver proof at observation.",
+  "exact_target_verified": true,
+  "user_authorized": true,
+  "composer_idle_empty_verified": true,
+  "no_physical_input": true,
+  "no_manual_relay": true,
+  "no_retry": true,
+  "foreground_unchanged": false,
+  "cleanup_status": "Owned nonce file absent, process exited; receiver draft state unresolved; no automatic clearing or retry.",
+  "status": "UNCERTAIN"
+}
