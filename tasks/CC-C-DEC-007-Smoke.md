@@ -1,0 +1,18 @@
+# CC-C DEC-007 — RUNTIME_SMOKE_PREP
+
+Status PREPARED_OFFLINE; execution NOT_AUTHORIZED / NOT_RUN. Baseline 52593eb5291ed3b71c4ccc9eb62fb77fcdbddcbe; no production edits. See tests/cc-c-smoke/runtime_smoke.py.
+
+## Preconditions
+CC-D's FINAL_DEC006_VERIFY accepted, exact tested tree merged by conductor, separately authorized isolated host slot and device. No permission inherited from GitHub/CI. Do not run during DEC-007. No PWG, real chat access, desktop, browser, deployment or auto transport. Verify accepted code SHA, separate clean checkout (do not change existing checkout), exact prep harness SHA, Windows Python 3.11 and Git, disk/temp space, no conflicting resource slot. Use ReMCP discovery of list_devices/start_process/read_process_output. No token in tool arguments.
+
+## Planned execution
+Harness is one bounded foreground terminal process (background relative to UI), local ephemeral loopback panel port, disposable temp home, local Git fixture, random local credentials and scoped grants. It runs actual agent_control CLI in separate Python processes, passes credentials by stdin, uses trusted fixture resolver and narrow origin identity stub (only exact fixture local checkout; all Git ancestry/blob/document checks real). No GitHub network, chat or production data. One synthetic manual task/report cycle with existing panel HTTP forms and Queue state transitions, no actual external message send or real readiness claim. Fixture ACKs are not real receipts. Real/unadopted resolver fails closed. All data removed on normal completion, policy revoked before shutdown, no raw child output or secret emitted.
+
+Use actual accepted code root and separate prep checkout. The command below is a template, not authorization:
+```bat
+py -3.11 -I -B "<prep-checkout>\tests\cc-c-smoke\runtime_smoke.py" --code-root "<accepted-clean-checkout>" --expected-commit <FULL_ACCEPTED_SHA> --authorize-fixture-run
+```
+Only after separate authorization. Harness rejects Windows/Python/commit/clean-tree mismatch. ReMCP start_process returns PID and exit status; if running, read_process_output on the same PID with bounded timeout and capture final JSON and exit code. Do not rerun an uncertain process, do not stop unrelated processes. Never show raw child outputs, config, credential, lease or URL. Code/root cleanup only own disposable paths. On error cleanup may require verification; stop only exact owned process after checking PID, verify its port closed and disposable temp root removed, revoke/delete only matching grants/files inside its own marker directory, never edit production DB, policy, repo, profile or process. If interrupted, record exact PID/ownership and preserve safe cleanup plan; no force reset or broad deletion.
+
+## Evidence and boundaries
+Expected: PINNED_CLEAN_WINDOWS_CHECKOUT, LOCAL_GIT_FIXTURE, FIXTURE_PROVISIONED, SCOPED_STATUS, UNADOPTED_GENERATION_DENIED, MANUAL_QUEUE_FIXTURE, TELEMETRY_FIXTURE, SCOPE_STALE_ROUTE_REVOCATION_DENIED, REVOKED_STOPPED_CREDENTIALS_REMOVED, TEMP_ROOT_REMOVED. PASS only if exit 0 plus all steps + correct tested SHA. Synthetic numeric declarations remain AGENT_REPORT; unknown assistant count and context usage UNKNOWN. Actual lifecycle registry/resolver combined validation is CC-D; this harness fixture injection is not real adoption or calibration. Real ChatGPT readiness UNKNOWN_BLOCKED, auto transport NOT_RUN, actual ReMCP execution NOT_RUN until separately authorized. No new dispatcher, no repeated full CI. Report verified code SHA/harness SHA, ReMCP exit/PID, steps, cleanup, local slots and limitations. On failure report actual blocked stage, no invented PASS.
