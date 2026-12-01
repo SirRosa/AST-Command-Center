@@ -98,6 +98,8 @@ class Telemetry:
                 digest TEXT NOT NULL, UNIQUE(project,checkpoint));
             CREATE INDEX IF NOT EXISTS ct_checkpoint_scope
                 ON ct_checkpoints(project,agent,generation,seq);
+            CREATE UNIQUE INDEX IF NOT EXISTS ct_checkpoint_git_event
+                ON ct_checkpoints(project,github_event) WHERE github_event IS NOT NULL;
             CREATE TABLE IF NOT EXISTS ct_git_refs(
                 project TEXT NOT NULL, event TEXT NOT NULL, agent TEXT NOT NULL,
                 generation TEXT NOT NULL, repository TEXT NOT NULL, commit_sha TEXT NOT NULL,
@@ -326,6 +328,8 @@ class Telemetry:
                 ref=c.execute("SELECT * FROM ct_git_refs WHERE project=? AND event=? AND agent=? AND generation=?",
                               (project,github_event,agent,generation)).fetchone()
                 require(ref is not None and ref["kind"]=="CHECKPOINT_READY","unverified checkpoint reference")
+                require(c.execute("SELECT 1 FROM ct_checkpoints WHERE project=? AND github_event=?",
+                                  (project,github_event)).fetchone() is None,"checkpoint event already recorded")
             # Checkpoint count is a count of local records, not all actual turns.
             self._add(c,k,"LOCAL_INSTRUMENTATION","checkpoints",1)
             snapshot=canonical(self._snapshot(c,k))
@@ -395,24 +399,18 @@ class Telemetry:
             if min(len(risk),len(normal))<MIN_PER_CLASS:
                 return result
             # Empirical extrema, no artificial token/char threshold or extrapolation.
-            bands={m:{"normal_max":max(x["values"][m] for x in normal.values()),
-                      "risk_min":min(x["values"][m] for x in risk.values()),
-                      "risk_max":max(x["values"][m] for x in risk.values())} for m in CAL_METRICS}
+            bands=empirical_bands(list(normal.values()),list(risk.values()))
             result["bands"]=bands
             result["evidence"]={"risk":list(risk.values())[:PAGE_LIMIT],
                                 "normal":list(normal.values())[:PAGE_LIMIT],
                                 "truncated":max(len(risk),len(normal))>PAGE_LIMIT}
+            result["backtest"]=backtest(list(normal.values()),list(risk.values()))
             # Require separation across all comparable metrics; otherwise we
             # have conflicting evidence, not a defensible universal threshold.
-            if any(b["normal_max"]>=b["risk_min"] for b in bands.values()):
+            state=classify(current,bands)
+            if state=="CALIBRATING":
                 result["reason"]="OVERLAPPING_EMPIRICAL_BANDS"
                 return result
-            if all(current[m]>=bands[m]["risk_min"] for m in CAL_METRICS):
-                state="HANDOFF_RECOMMENDED"
-            elif any(current[m]>bands[m]["normal_max"] for m in CAL_METRICS):
-                state="WATCH"
-            else:
-                state="NORMAL"
             result.update(state=state,reason="EMPIRICAL_COMPARISON_ONLY",
                           uncertainty="SMALL_OBSERVATIONAL_SAMPLE_NOT_CONTEXT_MEASUREMENT")
             return result
@@ -426,3 +424,59 @@ def vector(snapshot,source):
             return None
         out[metric]=entry["value"]
     return out
+
+
+def empirical_bands(normal,risk):
+    return {m:{"normal_max":max(x["values"][m] for x in normal),
+               "risk_min":min(x["values"][m] for x in risk),
+               "risk_max":max(x["values"][m] for x in risk)} for m in CAL_METRICS}
+
+
+def classify(current,bands):
+    if any(b["normal_max"]>=b["risk_min"] for b in bands.values()):
+        return "CALIBRATING"
+    if all(current[m]>=bands[m]["risk_min"] for m in CAL_METRICS):
+        return "HANDOFF_RECOMMENDED"
+    if any(current[m]>bands[m]["normal_max"] for m in CAL_METRICS):
+        return "WATCH"
+    return "NORMAL"
+
+
+def backtest(normal,risk):
+    """Leave-one-generation-out descriptive error counts, not predictive
+    accuracy on real chats. Count missed risks, false alerts and abstentions
+    separately. Need minimum independent training cohorts in each fold.
+    """
+    result={"method":"LEAVE_ONE_GENERATION_OUT",
+            "risk_cases":0,"normal_cases":0,"missed_risk":0,
+            "risk_watch_only":0,"false_alert":0,"abstained":0}
+    if min(len(normal),len(risk))<=MIN_PER_CLASS:
+        result["state"]="INSUFFICIENT_HOLDOUT_GENERATIONS"
+        return result
+    # Compute extrema once with first/second endpoints; removal of one
+    # sample changes only a unique extreme. Linear folds after sorting.
+    def endpoints(items,metric,reverse):
+        ordered=sorted(((x["values"][metric],i) for i,x in enumerate(items)),reverse=reverse)
+        return ordered[:2]
+    n={m:endpoints(normal,m,True) for m in CAL_METRICS}
+    rl={m:endpoints(risk,m,False) for m in CAL_METRICS}
+    rh={m:endpoints(risk,m,True) for m in CAL_METRICS}
+    def value(pairs,held):
+        return pairs[1][0] if pairs[0][1]==held else pairs[0][0]
+    for label,items in (("normal",normal),("risk",risk)):
+        for i,item in enumerate(items):
+            ni=i if label=="normal" else None
+            ri=i if label=="risk" else None
+            bands={m:{"normal_max":value(n[m],ni),"risk_min":value(rl[m],ri),
+                      "risk_max":value(rh[m],ri)} for m in CAL_METRICS}
+            state=classify(item["values"],bands)
+            result[label+"_cases"]+=1
+            if state=="CALIBRATING":
+                result["abstained"]+=1
+            elif label=="risk":
+                if state=="NORMAL": result["missed_risk"]+=1
+                elif state=="WATCH": result["risk_watch_only"]+=1
+            elif state in ("WATCH","HANDOFF_RECOMMENDED"):
+                result["false_alert"]+=1
+    result["state"]="DESCRIPTIVE_ONLY"
+    return result
