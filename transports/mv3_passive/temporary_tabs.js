@@ -4,9 +4,10 @@
  * Chrome session storage is deliberately not restored across browser restart. */
 const DYNAMIC_PROJECT="CC-DYNAMIC-AB-V017";
 const DYNAMIC_EVENTS=Object.freeze({
- "v017-start":{recipient:"A",correlation:"v017-start-turn"},
- "v017-ab":{recipient:"B",correlation:"v017-ab-turn"},
- "v017-ba":{recipient:"A",correlation:"v017-ba-turn"}
+ "v017-start":{project:DYNAMIC_PROJECT,recipient:"A",correlation:"v017-start-turn"},
+ "v017-ab":{project:DYNAMIC_PROJECT,recipient:"B",correlation:"v017-ab-turn"},
+ "v017-ba":{project:DYNAMIC_PROJECT,recipient:"A",correlation:"v017-ba-turn"},
+ "v016-ba":{project:"CC-SAMEWINDOW-AB-V016",recipient:"A",correlation:"v016-ba-turn"}
 });
 const TEMP_KEY="ccTemporaryOwnerV017", LOST_KEY="ccTemporaryLostV017", SEEN_KEY="ccTemporarySeenV017";
 const lostInMemory=new Set();
@@ -14,9 +15,9 @@ const hex40=x=>typeof x==="string"&&/^[a-f0-9]{40}$/.test(x);
 async function tempRead(k){return (await chrome.storage.session.get(k))[k];}
 async function tempWrite(k,v){await chrome.storage.session.set({[k]:v});}
 function dynamicOffer(o,allowlist){
- if(!o||Object.keys(o).sort().join(",")!=="correlation_id,event_id,nonce,project,recipient,route"||o.project!==DYNAMIC_PROJECT||!validHex(o.nonce,32)||!Object.hasOwn(DYNAMIC_EVENTS,o.event_id))return false;
+ if(!o||Object.keys(o).sort().join(",")!=="correlation_id,event_id,nonce,project,recipient,route"||!validHex(o.nonce,32)||!Object.hasOwn(DYNAMIC_EVENTS,o.event_id))return false;
  const s=DYNAMIC_EVENTS[o.event_id];
- return s.recipient===o.recipient&&s.correlation===o.correlation_id&&allowlist.find(x=>x.id===o.recipient)?.route===o.route;
+ return s.project===o.project&&s.recipient===o.recipient&&s.correlation===o.correlation_id&&allowlist.find(x=>x.id===o.recipient)?.route===o.route;
 }
 function coreOffer(o){const {nonce,...rest}=o;return rest;}
 function sameOwner(a,b){return a&&b&&a.event_id===b.event_id&&a.nonce===b.nonce&&a.tabId===b.tabId&&a.windowId===b.windowId;}
@@ -30,6 +31,9 @@ async function rememberLost(tabId){
  }catch(_){}
 }
 function registerTemporaryListeners(){
+ chrome.permissions.onRemoved.addListener(()=>{
+  void (async()=>{try{const owner=await tempRead(TEMP_KEY);if(Number.isInteger(owner?.tabId)&&!await chrome.permissions.contains({origins:["https://chatgpt.com/*"]}))await rememberLost(owner.tabId);}catch(_){}})();
+ });
  chrome.tabs.onActivated.addListener(x=>{void rememberLost(x.tabId);});
  chrome.tabs.onDetached.addListener(id=>{void rememberLost(id);});
  chrome.tabs.onAttached.addListener(id=>{void rememberLost(id);});

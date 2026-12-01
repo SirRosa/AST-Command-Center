@@ -23,10 +23,10 @@ async function boundedTransport(snapshot,allowlist,origin,temporary=null){
  if((!temporary&&!snapshot.sameWindow)||allowlist.length!==2||allowlist.map(x=>x.id).sort().join(",")!=="A,B")return null;
  let offer;
  try{offer=temporary?temporary.offer:await testRpc("/test-target",{});}catch(_){return null;}
- const project=temporary?DYNAMIC_PROJECT:TEST_PROJECT,events=temporary?DYNAMIC_EVENTS:TEST_EVENTS;
+ const project=temporary?temporary.offer.project:TEST_PROJECT,events=temporary?DYNAMIC_EVENTS:TEST_EVENTS;
  if(!offer||Object.keys(offer).sort().join(",")!=="correlation_id,event_id,project,recipient,route"||offer.project!==project||!Object.hasOwn(events,offer.event_id))return "OFFER_REJECTED";
  const spec=events[offer.event_id];
- if(spec.recipient!==offer.recipient||spec.correlation!==offer.correlation_id||allowlist.find(x=>x.id===offer.recipient)?.route!==offer.route)return "OFFER_REJECTED";
+ if((temporary&&spec.project!==offer.project)||spec.recipient!==offer.recipient||spec.correlation!==offer.correlation_id||allowlist.find(x=>x.id===offer.recipient)?.route!==offer.route)return "OFFER_REJECTED";
  const entry=temporary?temporary.entry:snapshot.agents.find(x=>x.id===offer.recipient);
  const observe=async reason=>{try{await testRpc("/observe",{route:offer.route,reason});}catch(_){}};
  if(entry?.status!=="BACKGROUND"||entry.tabIds.length!==1){await observe("TARGET_FOREGROUND");return "WAIT_BACKGROUND";}
