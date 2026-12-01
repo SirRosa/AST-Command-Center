@@ -190,6 +190,26 @@ class Telemetry:
                 self._add(c,k,"CC_DISPATCHER","dispatcher_chars",char_count)
             return True
 
+    def record_turn(self, project, agent, generation, correlation_id, *, verified):
+        """One confirmed completed dispatcher-managed turn; not an inference
+        from time, ACK, queued message or an arbitrary GitHub release flag.
+        The trusted lifecycle caller owns verification and generation binding.
+        """
+        k=key(project,agent,generation)
+        safe_id(correlation_id)
+        require(type(verified) is bool,"invalid turn observation")
+        with self.db() as c:
+            self._generation(c,k)
+            if not verified:
+                return False
+            # Different receipt namespaces for delivered events and completed
+            # turns, while preventing cross-generation reattribution.
+            receipt=hashlib.sha256(("turn:"+correlation_id).encode("utf-8")).hexdigest()
+            if not self._receipt(c,k,"CC_TURN_RECEIPT",receipt,{"correlation":correlation_id}):
+                return False
+            self._add(c,k,"CC_DISPATCHER","turns",1)
+            return True
+
     def record_operation(self, project, agent, generation, receipt_id, *,
                          kind, elapsed_ms=None, input_bytes=None, result_bytes=None):
         """Only explicit locally instrumented operations for this generation.
@@ -293,6 +313,23 @@ class Telemetry:
             result[row["metric"]][row["source"]] = dict(value=row["value"],
                 coverage=row["coverage"],quality=SOURCE_QUALITY[row["source"]])
         return result
+
+    def generations(self,project,agent,*,after=None,limit=PAGE_LIMIT):
+        """Paged logical generation metadata for the future panel.
+        No routing, private chat identifiers or other agents' data.
+        Order is lexical ID, not inferred chronology.
+        """
+        safe_id(project);safe_id(agent)
+        require(type(limit) is int and 1<=limit<=PAGE_LIMIT,"invalid limit")
+        if after is not None: safe_id(after)
+        with self.db() as c:
+            sql="SELECT * FROM ct_generations WHERE project=? AND agent=?"
+            args=(project,agent)
+            if after is not None:
+                sql+=" AND generation>?";args+=(after,)
+            rows=c.execute(sql+" ORDER BY generation LIMIT ?",args+(limit+1,)).fetchall()
+            items=[dict(row) for row in rows[:limit]]
+            return {"items":items,"next_after":items[-1]["generation"] if len(rows)>limit else None}
 
     def snapshot(self,project,agent,generation):
         k=key(project,agent,generation)

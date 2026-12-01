@@ -354,5 +354,31 @@ class TelemetryTests(unittest.TestCase):
             self.t.checkpoint(*self.k,"cp",reason="IN_PROGRESS",github_event="not-verified")
         self.assertEqual(self.t.history(*self.k)["items"],[])
 
+
+    def test_completed_turn_requires_verified_receipt_and_dedup(self):
+        self.t.record_delivery(*self.k,"event1",outcome="SENT",verified=True)
+        self.assertFalse(self.t.record_turn(*self.k,"turn1",verified=False))
+        self.assertEqual(self.t.snapshot(*self.k)["metrics"]["turns"]["state"],"UNKNOWN")
+        self.assertTrue(self.t.record_turn(*self.k,"turn1",verified=True))
+        self.t=Telemetry(self.path)
+        self.assertFalse(self.t.record_turn(*self.k,"turn1",verified=True))
+        self.assertEqual(self.value("turns","CC_DISPATCHER"),1)
+        self.reg("P","W","G2")
+        with self.assertRaises(ValueError):
+            self.t.record_turn("P","W","G2","turn1",verified=True)
+        self.assertEqual(self.t.snapshot("P","W","G2")["metrics"]["turns"]["state"],"UNKNOWN")
+
+    def test_generation_discovery_paged_and_scoped(self):
+        self.reg("P","W","G2")
+        self.reg("P","W","G3")
+        self.reg("P","C","other")
+        self.reg("OTHER","W","other")
+        first=self.t.generations("P","W",limit=2)
+        second=self.t.generations("P","W",after=first["next_after"],limit=2)
+        self.assertEqual([x["generation"] for x in first["items"]+second["items"]],["G1","G2","G3"])
+        self.assertIsNone(second["next_after"])
+        self.assertEqual(self.t.generations("P","missing")["items"],[])
+        with self.assertRaises(ValueError): self.t.generations("P","W",limit=0)
+
 if __name__=="__main__":
     unittest.main(verbosity=2)
