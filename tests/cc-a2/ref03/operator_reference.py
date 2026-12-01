@@ -53,6 +53,20 @@ class ReferenceOperator(Operator):
             if a in {"finish","reconcile"}:
                 self.q.pause(True)
 
+def reference_server(operator, port=0):
+    """Keep local form Origin intact; cross-origin links still send no referrer.
+    Strict Host, Origin and CSRF validation remains in the pinned panel handler.
+    """
+    server = make_server(operator, port)
+    base = server.RequestHandlerClass
+    class Handler(base):
+        def send_header(self, key, value):
+            if key.lower() == "referrer-policy" and value == "no-referrer":
+                value = "same-origin"
+            return super().send_header(key, value)
+    server.RequestHandlerClass = Handler
+    return server
+
 def main():
     home=ROOT/"ref03-data"
     # Never restart an existing run. Preserve its evidence, including uncertainty.
@@ -72,7 +86,7 @@ def main():
         op.q.recover()
         # Loopback only; select a free ephemeral port, no collision with normal panel.
         # No background polling; operator explicitly invokes existing Poll button.
-        with make_server(op,0) as server:
+        with reference_server(op,0) as server:
             server.timeout=1
             print(f"REF03 PAUSED MANUAL_ONLY cap=1 http://127.0.0.1:{server.server_port}/",flush=True)
             deadline=time.monotonic()+900
