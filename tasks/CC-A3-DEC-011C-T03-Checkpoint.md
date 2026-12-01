@@ -1,0 +1,16 @@
+# CC-A3 — T03 checkpoint
+
+Scope: independent continuation after T02, not a conductor escalation. T01/T02 remain consumed. T03 is a distinct corrected-method trial under user continuation, same original safety constraints. No actual T03 composition/send/receipt yet.
+
+## Diagnosis and fix
+T02 returned DRAFT_OR_TARGET_UNVERIFIED, a combined predicate, so the exact live cause remains unknown. A real Chromium fixture reproduced a plausible false negative: execCommand("insertText") returned true for multiline plain text and produced separate paragraph nodes, but innerText contained double line breaks because of layout. The T02 comparator rejected 3 of 5 fixture variants (paragraph variants), accepted 2. No live ChatGPT history/draft inspection.
+Corrected candidate commit 4d84304113c20f39c135f84c99a6b322b56ae7fa, tests/cc-dec011-t03/mv3. Exact logical text serialization of supported plain-text paragraph/div/BR structures, preserves actual blank lines and literal whitespace, rejects unsupported markup. Predicate-specific sanitized failures; same route/document/editor/form identity guards, bounded readback only (one composition and at most one Send click), visibility/focus event guard. No new permissions or production transport changes.
+
+## Verified evidence
+- Windows capability probe PID 19848 exit 0. First isolated Windows Chrome --dump-dom fixture PID 14228 exit 1, output FIXTURE_RESULT_UNAVAILABLE (no usable DOM result; not evidence of failure of the serializer). No real user Chrome profile changed. Used separate local sandbox Chromium/Playwright fixture without ChatGPT, real browser DOM but visibility=visible: corrected comparator 5/5, old comparator 2/5, genuine blank line retained and unsupported IMG rejected. This is not a hidden-tab/live-app proof.
+- Windows source staged %TEMP%/cc-dec011-t03-source-p2njhewv, PID 16652 exit 0. Exact worker serializer tested from actual pinned file via verify_readback.cjs. PID 18844 exit 0: 4/4_GIT_BLOBS_MATCH, PY_AST_AND_MANIFEST_SCOPE_PASS, READBACK_EXACT_AND_REJECT_14/14_PASS, NODE_SYNTAX_AND_READBACK_PASS.
+- Contract pin d170946e8f4d59f184d118c94203cdea001d8678, tasks/CC-A3-DEC-011C-T03-Contract.md. S/R proof branches created and read back at exact contract commit. No nonce/intent/action/receipt/ACK created.
+- Prepared new isolated extension %TEMP%/cc-dec011-t03-q3wj3oxk/extension, PID 19760 exit 0. PID 26696 exit 0: STAGED_T03_EXTENSION_PIN_TARGET_CONFIG_NO_NONCE_PASS. Private receiver route and bearer local only, no server started. All owned ReMCP processes exited; no active local slot. Previous T02 remains retired, operator must discard any residual draft without sending/copying and remove old extension.
+
+## Next
+Only indispensable setup: user discards any residual T02 draft, bootstraps C2 on T03 pin and waits READY_T03/ended turn; remove T02 extension, load T03 isolated unpacked extension, grant activeTab by clicking action on exact idle/empty C2, leave receiver hidden and return to A3. This is ordinary browser permission and receiver setup, not administrative authorization. Then create fresh nonce, verify immutable intent, invoke one authenticated command, capture outcome and verify independent receipt if present. No T02 retry. No change to PWG or production. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED. No new CI regression. 
