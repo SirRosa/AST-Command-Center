@@ -12,7 +12,7 @@ from unittest.mock import patch
 import subprocess
 import sys
 
-from test_mv3 import MV3Tests
+import test_mv3 as mv3
 from test_transport import event, REPO, ROOT
 from agent_monitor import Monitor, QueueResumeHooks
 from cc_monitor_adapter import FixtureBridge
@@ -22,14 +22,14 @@ from cc_requests import reserve_resume
 class FullMV3Cycle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        MV3Tests.setUpClass.__func__(cls)
+        mv3.MV3Tests.setUpClass.__func__(cls)
 
     @classmethod
     def cleanup_profile(cls):
-        MV3Tests.cleanup_profile.__func__(cls)
+        mv3.MV3Tests.cleanup_profile.__func__(cls)
 
     def setUp(self):
-        MV3Tests.setUp(self)
+        mv3.MV3Tests.setUp(self)
         self.bridge = FixtureBridge(self.q, self.a)
 
     def row(self, event_id):
