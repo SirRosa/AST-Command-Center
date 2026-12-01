@@ -39,7 +39,7 @@ function setup({allowed=true,tabs=[tab(1,A,true),tab(2,B),tab(3,C)],routes=confi
 }
 const statuses=s=>Object.fromEntries(s.snapshot.agents.map(a=>[a.id,a.status]));
 test("manifest has optional site access, loopback and storage; no injection",()=>{
- assert.equal(manifest.version,"0.1.6");
+ assert.equal(manifest.version,"0.1.7");
  assert.deepEqual(manifest.permissions,["storage","alarms","scripting"]);
  assert.deepEqual(manifest.optional_host_permissions,["https://chatgpt.com/*"]);
  assert.deepEqual(manifest.host_permissions,["http://127.0.0.1/*"]);assert.equal(manifest.content_scripts,undefined);

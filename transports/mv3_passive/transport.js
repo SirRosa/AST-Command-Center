@@ -18,15 +18,16 @@ async function testRpc(path,body){
  if(!r.ok)throw Error("BROKER_REJECTED");
  return r.json();
 }
-async function boundedTransport(snapshot,allowlist,origin){
+async function boundedTransport(snapshot,allowlist,origin,temporary=null){
  // Scope is a finite test, exactly two explicitly registered private routes.
- if(!snapshot.sameWindow||allowlist.length!==2||allowlist.map(x=>x.id).sort().join(",")!=="A,B")return null;
+ if((!temporary&&!snapshot.sameWindow)||allowlist.length!==2||allowlist.map(x=>x.id).sort().join(",")!=="A,B")return null;
  let offer;
- try{offer=await testRpc("/test-target",{});}catch(_){return null;}
- if(!offer||Object.keys(offer).sort().join(",")!=="correlation_id,event_id,project,recipient,route"||offer.project!==TEST_PROJECT||!Object.hasOwn(TEST_EVENTS,offer.event_id))return "OFFER_REJECTED";
- const spec=TEST_EVENTS[offer.event_id];
+ try{offer=temporary?temporary.offer:await testRpc("/test-target",{});}catch(_){return null;}
+ const project=temporary?DYNAMIC_PROJECT:TEST_PROJECT,events=temporary?DYNAMIC_EVENTS:TEST_EVENTS;
+ if(!offer||Object.keys(offer).sort().join(",")!=="correlation_id,event_id,project,recipient,route"||offer.project!==project||!Object.hasOwn(events,offer.event_id))return "OFFER_REJECTED";
+ const spec=events[offer.event_id];
  if(spec.recipient!==offer.recipient||spec.correlation!==offer.correlation_id||allowlist.find(x=>x.id===offer.recipient)?.route!==offer.route)return "OFFER_REJECTED";
- const entry=snapshot.agents.find(x=>x.id===offer.recipient);
+ const entry=temporary?temporary.entry:snapshot.agents.find(x=>x.id===offer.recipient);
  const observe=async reason=>{try{await testRpc("/observe",{route:offer.route,reason});}catch(_){}};
  if(entry?.status!=="BACKGROUND"||entry.tabIds.length!==1){await observe("TARGET_FOREGROUND");return "WAIT_BACKGROUND";}
  const tabId=entry.tabIds[0], windowId=entry.windowIds[0];
@@ -37,6 +38,7 @@ async function boundedTransport(snapshot,allowlist,origin){
  // non-active status and identical window on every effect boundary.
  async function check(){
   if(!await chrome.permissions.contains(origin))throw Error("PERMISSION_LOST");
+  if(temporary){await temporary.check();return;}
   const tabs=await chrome.tabs.query({url:allowlist.map(x=>x.route)});
   for(const a of allowlist){
    const exact=tabs.filter(t=>t.url===a.route);
@@ -52,6 +54,7 @@ async function boundedTransport(snapshot,allowlist,origin){
   const a=await chrome.scripting.executeScript({target,func:operate,args:[offer.route,phase,prompt,deadline],world:"ISOLATED"});
   if(a.length!==1||a[0].frameId!==0||typeof a[0].documentId!=="string"||!a[0].documentId||doc&&doc!==a[0].documentId)throw Error("DOCUMENT_CHANGED");
   doc=a[0].documentId;
+  if(temporary)await temporary.bind(doc);
   return a[0].result;
  }
  try{
@@ -102,6 +105,7 @@ async function boundedTransport(snapshot,allowlist,origin){
   ledger.stop=true;await chrome.storage.session.set({[TEST_LEDGER]:ledger});
   return ack?result.status:"STOP_UNACKNOWLEDGED";
  }
+ if(temporary)await temporary.sent(req.request_id,doc);
  return "INPUT_ACTION_CONFIRMED";
 }
 async function operate(url,phase,prompt,deadline){

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Command Center — passive tab monitor",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "minimum_chrome_version": "120",
   "permissions": [
     "storage",
@@ -15,7 +15,7 @@
     "service_worker": "worker.js"
   },
   "action": {
-    "default_title": "Command Center: scoped tab inventory and one-shot test transport"
+    "default_title": "Command Center: scoped temporary tab test transport"
   },
   "host_permissions": [
     "http://127.0.0.1/*"

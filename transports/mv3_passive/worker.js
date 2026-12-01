@@ -1,9 +1,9 @@
-/* 0.1.6: Chrome tab metadata plus explicit, bounded local test transport.
+/* 0.1.7: Chrome tab metadata plus explicit, bounded local test transport.
  * No content scripts, remote API, or conversation output collection.
  * One user gesture requests optional origin access; no per-tab BIND.
  * Read exactly locally registered routes, never infer agent readiness. */
 "use strict";
-importScripts("routes.js","config.js","transport.js");
+importScripts("routes.js","config.js","transport.js","temporary_tabs.js");
 const ORIGIN={origins:["https://chatgpt.com/*"]};
 const ROUTE=/^https:\/\/chatgpt\.com\/c\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const LABEL=/^[A-Z][A-Z0-9]{0,7}$/;
@@ -98,16 +98,19 @@ async function refresh(sampleQueue=false){
   if(!await chrome.permissions.contains(ORIGIN)){await samplingAlarm(false);await publish(blank(false,"NO_PERMISSION"),"OFF",DEFAULT);return;}
   const state=inventory(tabs);
   const allowed=eligible(state);
-  await samplingAlarm(allowed);
+  // A missing registered tab is expected in the explicitly scoped temporary
+  // tab pilot. Local alarm traffic does not open a tab without a broker offer.
+  const temporaryEnabled=typeof temporaryCycle==="function"&&routes.length===2&&routes.map(x=>x.id).sort().join(",")==="A,B";
+  await samplingAlarm(allowed||temporaryEnabled);
   // Only install/startup/consent or the minute alarm requests a local sample.
   // Ordinary tab events never cause broker traffic. Samples are discarded
   // on browser identity/state change, permission loss, expiry or RPC failure.
-  if(allowed&&sampleQueue){
+  if((allowed||temporaryEnabled)&&sampleQueue){
    state.queue=await queueSample();
    if(!await chrome.permissions.contains(ORIGIN)){await samplingAlarm(false);await publish(blank(false,"NO_PERMISSION"),"OFF",DEFAULT);return;}
    const fresh=inventory(await chrome.tabs.query({url:routes.map(x=>x.route)}));
    if(browserKey(fresh)!==browserKey(state)){
-    await samplingAlarm(eligible(fresh));
+    await samplingAlarm(eligible(fresh)||temporaryEnabled);
     return await publish(fresh,"?","CC passive: tab set changed during Queue sample; no send");
    }
   }else if(allowed){
@@ -119,8 +122,9 @@ async function refresh(sampleQueue=false){
   // A read-only server and a one-shot transport server are mutually
   // exclusive. Only the latter returns an explicit scoped target offer.
   // Never send based on inventory or Queue IDLE.
-  if(allowed&&sampleQueue&&state.queue===null&&typeof boundedTransport==="function"){
-   state.transport=await boundedTransport(state,routes,ORIGIN);
+  if(sampleQueue&&state.queue===null){
+   if(temporaryEnabled)state.transport=await temporaryCycle(routes,ORIGIN);
+   if(!state.transport&&allowed&&typeof boundedTransport==="function")state.transport=await boundedTransport(state,routes,ORIGIN);
   }
   const q=state.queue;
   const title="CC passive: "+state.agents.map(a=>a.id+" "+a.status).join("; ")+(state.sameWindow?"; same window":"")+(q?"; Queue sample "+(q.paused||q.projectPaused?"PAUSED":"OPEN")+"; "+q.agents.map(a=>a.id+" "+a.state+" q="+a.queued+" blocked="+a.blocked+" uncertain="+a.uncertain).join("; "):allowed?(sampleQueue?"; local Queue unavailable":"; local Queue awaiting sample"):"; local Queue suspended")+(state.transport?"; transport "+state.transport:"; no send");
