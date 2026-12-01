@@ -1,0 +1,17 @@
+# CC-A3 — DEC-011B / T01 target preflight
+
+**BLOCKED_TARGET_NOT_ACCESSIBLE_WITHOUT_FOREGROUND_CHANGE.** Organizational authorization GRANTED, not a pending conductor decision. Exact receiver route PROVIDED_PRIVATELY by operator; no private route published. Real action/receipt/roundtrip NOT_RUN.
+
+## Actual scoped work
+- Latest main AGENTS.md blob fb8496f1ee3e7885e7b608ab9fe1511db5bdf179 and DEC-011B document blob 8c74c2bdc3d16ff4d8abe9e826d621993070876f read; A3=S, C2=R, D2 verifier, autonomy granted. Previous organizational blocker removed. C2 contract pin 1732ee7d80068ded636dc51f82c35da81c6e3368 retained.
+- Created both authorized T01 evidence branches cc-dec011-t01-s and cc-dec011-t01-r from contract pin; read back both actual HEADs at exact pin. No intent/action/receipt/ACK files created. No challenge sent, no nonce leaked or committed.
+- Windows ReMCP online 0.2.277. Bounded py 3.11 isolated process 20696 generated and discarded a random 128-bit sample, validated format and SHA-256 known vector, printed only NONCE_128_SHA256_PREFLIGHT_PASS, exited 0. Actual T01 nonce not generated yet; no persistence. Crypto prerequisite resolved.
+- Current read-only readiness result CDP unavailable, zero candidate pages, no error subcapture. This recheck is after new DEC-011B authorization, not a readiness sample series. No browser flags changed.
+- ReMCP window list: one Chrome top-level window, currently foreground and title matched CC-A3, not CC-C2; no separate C2 window. Initial scoped native snapshot had 7 nodes and no C2 tab candidate; scoped ui_find TabItem CC-C2 returned zero.
+- After private exact URL provided, distinct native UI Automation probe (PowerShell process 22064, exit 0) used UIAutomationClient to enumerate only TabItem control types under that known Chrome HWND and count matching C2 names/SelectionItem state: TAB_COUNT=8; C2_MATCHES=0; C2_SELECTED=0. No response/history/DOM extraction, no URLs/titles of unrelated conversations emitted. This does not prove target closed, since tab title is not a route identifier; it proves no usable matching candidate was discovered in that window. Exact route is known but its currently accessible composer, readiness and ownership cannot be verified.
+- Historical POC-20261130-01 RESULT.md (blob acd6be63d887141d5959582eebc5572e142a6bcd) established Native Accessibility interaction in Chrome but not background automated dispatcher; not rerun and does not establish access to C2 now. No direct conversation-send connector discovered.
+
+## Minimum missing condition
+Operator can open the already supplied CC-C2 route in a separate Chrome window, leave it open and idle with empty composer, then return to A3. This is target availability, not reauthorization or message relay. A3 can then check exact route and unique supported native composer/Send controls with no physical input/focus, test one bounded semantic operation if safe. If target remains inaccessible or UI action requires foreground, stop; no silent focus change, no global keys, no private API, no enabling CDP or legacy dispatcher. Do not infer READY or count this preparation as transport. Long-term autonomous route discovery remains separate unproved capability.
+
+Local operations: read-only native diagnostics and two short isolated processes, both exited 0; no running owned process, no physical input/focus changes, PWG or production actions. No CI rerun, report-only commit. No attempted message or uncertain mutation, so T01 one-shot remains unused.
