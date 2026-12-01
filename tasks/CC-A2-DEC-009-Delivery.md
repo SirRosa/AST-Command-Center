@@ -1,0 +1,42 @@
+# CC-A2 DEC-009 — GENERATION_TURN_BINDING
+
+**COMPLETE_OFFLINE_SCOPED / FIXTURE_TURN_BINDING / Windows CI SUCCESS.** Assignment [CC-DEC-009](CC-DEC-009.md), pinned baseline `6310dfdf17e83c506d9c69a2c8f1abcd8658746e`. No real migration, actual transport, production deployment, PWG or local slot use. Default legacy/manual retained. Existing admission-only mode remains distinct and does not permit release or claims.
+
+## Delivered
+
+- `generation_turns.py`: additional explicit operator opt-in from closed, quiescent admission-only fixture project. All registered routes require active fixture generations; managed marker and mode transition commit together. No automatic opt-in or downgrade. Existing trusted fixture library only, no CLI/HTTP/monitor claim entry. `claim_fixture(q,event_id,url,operator_confirmed=True)` calls the same Queue.claim transaction with a targeted fixture flag. Existing ordinary claim skips managed projects. No extra dispatcher or queue.
+- One immutable attempt identity per admitted event and per project/correlation. Record active recipient generation and route digest, current epoch, task, exact event/body digest and sequence, claim watermark, opaque random attempt ID and lease digest in the same transaction as reservation, logical agent state and resource locks. Existing admitted queue work/history retained; historical rows without receipt remain unclaimable in managed mode. Require current approved recipient generation/route grant, gate open, fixture address, exact event eligibility. SQLite unique constraints and identity/no-delete triggers preserve attempt identity. Phase and release link progress; existing log preserves transitions. No new claim on prior attempted event. No retry even after definite NOT_SENT: terminal CANCELLED, new authorized event/correlation required.
+- v2 release schema unchanged. Scoped `agent_control send --fixture-attempt <opaque-local-attempt-id>` is required for a releasing managed fixture event and forbidden for legacy/non-releasing sends. Attempt ID is an identity, not credential or author proof. In fixture the operator hands the exact nonsecret attempt identity to the scoped submitter; no real chat instruction/transport integration. No inference solely from correlation, time or current route. Revalidate exact attempt, task, correlation, project, sender, current generation/route, epoch, event/claim/lease and resource ownership. Require pinned v2 file and existing grant authorization. Supported releasing types REPORT_READY/CHECKPOINT_READY/TURN_RELEASED without requires_user. Wrong/missing attempt, other sender, obsolete generation/epoch, terminal attempts, competing new release or reused correlation reject. Dedup replay requires same original receipt and same linked attempt; receipt/event/release/log commit atomically. TURN_RELEASED remains RECORDED.
+- Early release during DISPATCHING records binding but retains reservation and resources; during WORKING it closes the turn, releases matching logical resources and sets IDLE. SENT with matching recorded release closes exactly that turn; SENT without release becomes WORKING. NOT_SENT with recorded release conflicts -> UNCERTAIN; NOT_SENT without release -> CANCELLED, never requeue. UNCERTAIN retains logical locks and pauses; managed project cannot claim while uncertainty exists, even after global unpause. A later exact scoped release while UNCERTAIN records evidence only. Explicit paused reconciliation with exact attempt may resolve as SENT; NOT_SENT is denied if matching release exists. Recovery of interrupted managed fixture claim records UNCERTAIN and clears lease without replay. Legacy recovery remains unchanged.
+- `finish_fixture` requires exact attempt plus current lease, `reconcile_fixture` requires exact attempt and global pause. Neither is exposed as ordinary dispatcher finish/reconcile. Ordinary poll remains discovery-only; raw ingress blocked. Resume, actual managed dispatch, new managed registration, cutover, real routes remain blocked. No notices enabled for managed fixture. No change to permanent workflow or telemetry.
+
+## Verification
+
+Windows CI [46637324978](https://github.com/SirRosa/AST-Command-Center/actions/runs/46637324978), job 142607150088, SUCCESS. Exact tested checkout `a0d3c9a69a0af623d8fd0857be4d03554554cf9c`, TESTED_SHA confirmed. 14/14 targeted tests passed in 49.328 s; job cleanup completed. Disposable local Git and actual SQLite/scoped CLI on Windows runner; origin assertion stubbed for fixture repository, real pin verification; no browser, real credentials or actual send. Existing fixture helper reused without running its already accepted tests.
+
+| Targeted evidence | Result |
+|---|---|
+| Exact generation/attempt/lease binding, early release then SENT, duplicate and wrong-attempt replay | PASS |
+| SENT then release; duplicate release vs conflicting second release | PASS |
+| Early release + NOT_SENT -> UNCERTAIN; NOT_SENT reconciliation rejected, explicit SENT reconciliation | PASS |
+| NOT_SENT one-shot cancellation; no reused correlation or late release | PASS |
+| UNCERTAIN with and without release; manual resolution, pause and retained locks | PASS |
+| Missing/wrong attempt, correlation, task, sender, lease | PASS |
+| Restart of in-flight attempt with early release | PASS |
+| Revoke during pinned verification; stale credential rejected; exact manual outcome | PASS |
+| Simulated generation drift even with changed local grant; finish and release reject | PASS |
+| Atomic release rollback after receipt/state mutation | PASS |
+| Concurrent claim exactly once; forced claim rollback | PASS |
+| Ordinary dispatcher/raw poll/ingest/finish and resume/lifecycle boundaries | PASS |
+| Legacy historical queued row not promoted to managed delivery | PASS |
+
+No accepted full regression repeated; integration owner to add `test_generation_turns` to permanent Windows suite and run combined relevant core/ingress/lifecycle/telemetry tests on exact integrated tree. Temporary branch-specific workflow removed after successful CI; only report/workflow delta after tested checkout.
+
+## Limitations and decisions
+
+- Fixture-only explicit operator attestations, no browser action, real recipient identity, OS isolation or proof of actual transport. Managed scope not a production-ready mode. Scoped application grant plus explicit attempt links exact admission, not physical producer authorship. Shared OS/GitHub account trust limitations from DEC-007 remain. Do not start older processes against managed DB.
+- v2 cannot distinguish retry attempts on the same correlation by itself. Chosen fail-closed one-shot strategy and explicit local attempt identity avoid ambiguous replay; cancellation keeps history, not automatic retry. This is a deliberately conservative policy, not a general retry mechanism. A producer able to obtain another producer's credential remains outside application isolation.
+- Closing/revoking ingress during an active turn advances epoch and rejects later release under old epoch. Exact operator fixture outcome can still settle against unchanged binding; if SENT with no already accepted release it may remain WORKING and gate closed. No auto-reopen, synthetic release or force-unlock. Separate generation-aware revocation/cutover and operator reconciliation design needed for that boundary; drift/inconsistent attempt state fails closed. Recipient grant existence is checked against approved DB metadata at claim; actual current policy/expiry independently checked on release, not evidence of real service readiness.
+- History preservation: no migration of production or retroactive admission receipt; previously admitted ordinary events can be considered for future fixture claim, but old unreceipted work stays blocked. Uniqueness checks include all project events; this implementation is scoped to small fixture workloads, no performance claim. Full migration, explicit epoch/ownership cutover, generational resume and all real lifecycle/readiness/transport acceptance remain future scope. Manual mode remains default and real readiness UNKNOWN_BLOCKED. No changes to CC-C pilot, integration branch or main.
+
+GitHub/CI only. Local slots UNUSED. No active local process or user action required.
