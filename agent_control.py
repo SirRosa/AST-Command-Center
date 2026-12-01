@@ -114,6 +114,7 @@ class ScopedQueue(Queue):
         self.token_digest = token_digest
         self.grant = grant
         self.action = action
+        self.bound_sources = None
         require(self.path.is_file() and (home / CONFIG).is_file(),
                 "operator database not initialized")
 
@@ -128,6 +129,9 @@ class ScopedQueue(Queue):
             require(row is not None and hmac.compare_digest(route_digest(row["url"]),
                                                             current["route_sha256"]),
                     "actor mapping changed or unregistered")
+            if self.bound_sources is not None:
+                require(sources_for(self.home,current["project"]) == self.bound_sources,
+                        "trusted source changed")
             yield c
 
     def ingest(self, event, repo):
@@ -193,6 +197,8 @@ def status(q):
                    "local_resume": x["local_resume"] == 1} for x in e_rows[:PAGE_LIMIT]]
         return dict(result="FOUND", project_id=project, agent_id=agent, role=g["role"],
                     mode="MANUAL_ONLY", readiness="UNKNOWN",
+                    allowed_actions=sorted(g["actions"]), allowed_recipients=sorted(g["recipients"]),
+                    allowed_event_types=sorted(g["event_types"]),
                     global_paused=global_pause[0]=="1", project_paused=project_paused,
                     agents=agents, agents_truncated=len(a_rows)>PAGE_LIMIT,
                     events=events, events_truncated=len(e_rows)>PAGE_LIMIT)
@@ -277,9 +283,9 @@ def main(argv=None, stdin=None):
             require(args["recipient"] in grant["recipients"], "recipient denied")
             if action=="reserve":
                 require("CHECKPOINT_READY" in grant["event_types"], "checkpoint denied")
-            sources = sources_for(home, project)
+            q.bound_sources = sources_for(home, project)
             method = send if action=="send" else reserve_resume
-            result = sanitized(method(q, sources, project=project, sender=agent, **args))
+            result = sanitized(method(q, q.bound_sources, project=project, sender=agent, **args))
         else:
             release = args["release_correlation_id"]
             if action == "cancel-resume":

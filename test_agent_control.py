@@ -148,6 +148,9 @@ class ControlTests(unittest.TestCase):
         self.assertEqual([a["agent_id"] for a in s["agents"]],["W"])
         self.assertEqual([e["event_id"] for e in s["events"]],["report"])
         self.assertEqual((s["mode"],s["readiness"]),("MANUAL_ONLY","UNKNOWN"))
+        self.assertEqual(s["allowed_recipients"],["C"])
+        self.assertNotIn("pause-project",s["allowed_actions"])
+        self.assertNotIn("TASK_ASSIGNED",s["allowed_event_types"])
         encoded=json.dumps(s)
         for private in (URL_W,URL_C,URL_PEER,URL_X,URL_Y,"PRIVATE_DETAIL","PRIVATE_LEASE",
                         "PRIVATE_CONFIG_VALUE",W_TOKEN,sha(W_TOKEN),route_digest(URL_W),str(self.root),
@@ -424,6 +427,38 @@ class ControlTests(unittest.TestCase):
         commit=self.publish(e)
         self.assert_rejected(self.cli(W_TOKEN,*self.argv(e,commit=commit)))
         self.assertIsNone(self.event_state("report"))
+
+
+    def test_source_changed_between_fetch_and_ingest(self):
+        e=self.event()
+        def verify(*a,**kw):
+            self.op.config["sources"]=[dict(self.source,repository="Other/Repo")]
+            self.op.save()
+            return e
+        with patch("cc_requests.verified_event",side_effect=verify):
+            self.assert_rejected(self.cli(W_TOKEN,*self.argv(e)))
+        self.assertIsNone(self.event_state("report"))
+
+    def test_concurrent_scoped_submissions_use_single_queue_row(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from cc_requests import send
+        e=self.event()
+        grant=ac.authenticate(self.home,sha(W_TOKEN),"send")
+        barrier=Barrier(4)
+        def run(_):
+            q=ac.ScopedQueue(self.home,sha(W_TOKEN),grant,"send")
+            q.bound_sources=ac.sources_for(self.home,"P")
+            barrier.wait(timeout=10)
+            return send(q,q.bound_sources,project="P",sender="W",recipient="C",
+                        event_id="report",correlation_id="report1",release_correlation_id=None,
+                        repository=REPO,commit="b"*40,path="events/report.json")["result"]
+        with patch("cc_requests.verified_event",return_value=e):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results=list(pool.map(run,range(4)))
+        self.assertEqual(results.count("ACCEPTED"),1)
+        self.assertEqual(results.count("DUPLICATE"),3)
+        self.assertEqual(len(self.op.snapshot()[2]),1)
 
 
 if __name__=="__main__":
