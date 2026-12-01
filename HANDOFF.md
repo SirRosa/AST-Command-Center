@@ -1,3 +1,9 @@
+# HANDOFF — Dyrygent CC-2 — aktualizacja DEC-009
+
+**CC-2 nadal prowadzi projekt; nie jest to polecenie wymiany.** Aktualny stan w PROGRESS.md i tasks/CC-DEC-009.md. CC-C rzeczywisty izolowany smoke ReMCP przyjęty scoped (337d49536c9fab2163c97c47669c494c19681e0f, PR #17); 10 kontroli, exit 0 i cleanup według raportu. CC-A2 ingress base przyjęty offline (19e7943e72db596b241338dab202f34e7e7e371c, 18/18 Windows CI), PR #18 na integration/cc-dec-008 6310dfdf17e83c506d9c69a2c8f1abcd8658746e, oczekuje weryfikacji CC-D. A2 implementuje turn binding na osobnej gałęzi, C ma warunkowy izolowany slot dla ręcznego pilota z rzeczywistym GitHub ingress, bez automatycznego UI, PWG, pulpitu, UE, heavy I/O i produkcji. D/A2 lokalne sloty DENIED. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED; auto transport/real lifecycle NOT_RUN. Następny krok: odbiór D/A2/C zgodnie z zależnościami DEC-009. Starsze handoffy poniżej są dowodami historycznymi.
+
+---
+
 # HANDOFF — Dyrygent CC-2 — aktualizacja DEC-008
 
 **CC-2 nadal prowadzi projekt; nie jest to polecenie wymiany.** Aktualny stan: PROGRESS.md i tasks/CC-DEC-008.md. DEC-006 przyjęta/scalona (PR #14, 558d38eea83940902afa0a008a17f12c39cd96c1, 292/292 Windows + HTTP/worker). Raporty A2/C DEC-007 przyjęte offline i scalone PR #15/#16, baseline 1bb22c99f031d11cd3e7d8cdfaa9d21b82da2681. CC-C ma warunkowy slot wyłącznie izolowanego smoke ReMCP (bez PWG, pulpitu, UE, heavy I/O, produkcji), CC-A2 implementuje minimalny ingress offline, CC-D oczekuje konkretnego wyniku do integracji. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED, auto transport/real lifecycle NOT_RUN. Następny krok: rzeczywisty wynik C oraz niezależny odbiór A2. Starsze handoffy poniżej są dowodami historycznymi.
