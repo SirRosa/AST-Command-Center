@@ -1,4 +1,4 @@
-# CC-C DEC-004 — AGENT_CONTROL_INTERFACE (implementation checkpoint)
+# CC-C DEC-004 — AGENT_CONTROL_INTERFACE
 
 Baseline: b3a52976e59164a0b8f5b7f816cef540eaaf1772; scope new agent_control.py, tests and this document. Windows only. No local host or PWG changes.
 
@@ -10,7 +10,7 @@ agent_control.py attaches the already initialized operator database and reuses c
 Security boundary: this is application-level authorization for cooperative agents through the local trusted Windows/ReMCP account. It is not a security sandbox against code with arbitrary access to that account, database, other credential files, policy or trusted Git branch. Separate OS principals/ACL or a privileged broker would be needed for adversarial isolation. Existing GitHub polling remains trusted-source based and is not an authentication scheme for individual GitHub authors. The operator must provision, isolate and rotate grants; no automatic granting by agents. No actual deployment or transport is authorized by this decision.
 
 ## Integration
-Windows CI pending; operator provisioning and ReMCP usage below. No new public GitHub event schema. MANUAL_ONLY; real readiness remains UNKNOWN. No local slot acquired.
+Windows CI evidence and operator provisioning/ReMCP usage below. No new public GitHub event schema. MANUAL_ONLY; real readiness remains UNKNOWN. No local slot acquired.
 
 
 ## One-time provisioning (operator only; not performed in this assignment)
@@ -90,3 +90,10 @@ The shell must be CMD for the redirection syntax; if running via PowerShell, inv
 All commands return one JSON object. Exit 0 for ACCEPTED/DUPLICATE/FOUND, 2 for REJECTED. Admission and a later readback are distinct transactions; an interruption or grant revocation after admission can leave a valid event queued despite a rejected/no-response CLI result. Check status and safely resubmit the same immutable reference only if still authorized (deduplication), never interpret uncertainty as permission to resend an external message. A rejected resume may still admit its valid checkpoint notification under existing contract; never bypass the release/READY gates.
 
 The actual ReMCP invocation and credential provisioning on the user host remain NOT_RUN under local-slot denial. This closes the missing scoped CLI and shared queue integration offline; normal autonomous delivery still depends on accepted real readiness/transport. No change to PWG, panel, monitor, existing send/resume entrypoints, GitHub source contract or shared core.
+
+## Windows verification and handoff
+
+- Baseline b3a52976e59164a0b8f5b7f816cef540eaaf1772; first tested code ea3234db02c41df105ef5ea7ca08d2793c41bc1c. Windows-only CI [46620905886](https://github.com/SirRosa/AST-Command-Center/actions/runs/46620905886), job 142550069155: 118/118 PASS (28 new interface tests + 90 affected regression), syntax PASS, logs verified.
+- Final code 868e5b53e143c30db8fb5b8b6d7ce74e5c34c9e0; Windows-only CI [46621452540](https://github.com/SirRosa/AST-Command-Center/actions/runs/46621452540), job 142551952268: IN_PROGRESS / PENDING. Final code adds trusted-source revalidation, concurrent admission and granted-scope metadata; two additional tests, total expected 120. Syntax PASS. No Linux runs.
+- Temporary branch-specific CI workflow removed after final run began; final delivery delta contains only agent_control.py, test_agent_control.py and this report. Integrator should add test_agent_control to permanent Windows regression command on integration, not modify CC-D panel scope.
+- No local host or slot used; no actual credential provisioning, ReMCP invocation, live transport, UI or PWG changes. No core changes. No active local processes. Application-level permission model on shared Windows account, not adversarial process isolation. Actual readiness and automatic transport remain NOT_VERIFIED/MANUAL_ONLY.
