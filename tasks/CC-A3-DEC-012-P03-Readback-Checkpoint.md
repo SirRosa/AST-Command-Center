@@ -1,0 +1,18 @@
+# CC-A3 — P03 actual diagnostic and readback correction
+
+User confirmed the stable updated extension was reloaded and BIND appeared on the exact designated conductor tab (screenshot). No additional installation. P02 remains separately UNCERTAIN; no repeat or unproven reconciliation.
+
+## Actual P03 (distinct receipt-status check)
+
+Contract b1a432db5fe7576fec7b7425bcf3c9cf9d30712c, runner e52b468b04f5ccadcac66f4a2d71e301a4663ce6, event 718069e5a36b5c68f5c6d4fd6254667bfb3d845e, action d1d09c57a709da511610b88e0a8c3f3348d622b2. ReMCP original PID 17948 exit 0 runtime 39933ms. Actual registered binding, claim, command take, authorization granted, result returned. Result: background=true, compositionAttempted=true, reason DRAFT_MARKUP_UNSUPPORTED, sendInvoked=false, status UNCERTAIN. Existing Queue paused, persisted event UNCERTAIN, claim recorded. No retry or recipient proof; R remained at contract. This establishes exact failure stage, not exact unsupported DOM element. Possible residual P03 draft; do not send or silently delete it. No cause assigned retroactively to P02 without its raw result. 
+
+## Readback correction
+
+Candidate 1dc90feac82cda7849a400344cf6cf02b5efc409 adds strictly limited transparent inline SPAN and exact immutable GitHub URL anchors to plain-text readback; reject hidden/noneditable/attachment/unsupported nodes, mismatched link destination/label, excessive nesting and unsupported layout. Preserve literal lines/whitespace and final exact prompt equality before Send. More specific fixed-tag diagnostic reasons, no text/URL exfiltration. No authorization/permission relaxations, no arbitrary formatting normalization. Actual P03 offending tag remains unobserved, so candidate is not yet a live fix claim.
+
+ReMCP PID 19684 exit 0 4497ms: 2/2_GIT_BLOBS_MATCH; Python broker 5/5, assembled 3/3, capture 2/2; node syntax PASS and all worker groups PASS; READBACK_EXACT_PLAIN_LINK_SPAN_AND_REJECTION_29/29_PASS. Windows headless fixture attempt PID 14144 exit 1, CHROME_FIXTURE_RESULT_MISSING, no positive claim. Extracted exact serializer SHA256 fd4ffe1e12a2b0cc305b405b09f87d26496a62a3e0ec00cfa748fb8094828c5c via PID 25592 exit 0, hash matched byte-for-byte in isolated assistant container. Chromium 144.0.7559.96 offline Playwright page, actual browser DOM, 7/7 PASS (anchor/paragraph, nested spans, line breaks, mismatched link reject, hidden reject, noneditable reject, native execCommand insertText). No real chat or external navigation in fixtures.
+
+Stable preview same directory: %LOCALAPPDATA%/AST-Command-Center/MV3-Registered-Preview/extension. Worker blob 3504bc373b030b1790b46b8d3cebbfd720fb690f -> 54ddcb68a258de5378749a3d7aca75f1f2b68e74; manifest unchanged 8d36a576b562a0eb1cc8c1a6dd43d6c3155fb087. Actual update PID 18196 exit 0, exact own baseline backup preview_worker_baseline_3504bc3.js in %TEMP%/cc-registered-source-jp9qi6n8; atomic update, private config unchanged. BROWSER_RELOAD_NOT_PERFORMED. All owned verification/transport processes exited; no production or PWG mutation.
+
+## Remaining
+Normal reload of existing extension, no reinstall. Check designated conductor composer: if residual clearly identified P03 test draft exists, operator may discard only that draft, never send it manually. Do not disturb unrelated draft. Regrant exact document and conduct fresh bounded diagnostic (not replay of P02/P03). Real receipt and personal reply not yet established for stable Queue transport. Self-address identification remains unresolved; screenshot shows duplicate A3 tab labels, not proof of distinct or same routes. No title guessing. User priority/autonomy retained, no D2/conductor acceptance gate. Production MANUAL_ONLY; real readiness UNKNOWN_BLOCKED. No background work promised.
