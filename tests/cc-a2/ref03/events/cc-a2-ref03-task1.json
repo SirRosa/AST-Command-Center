@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "event_id": "cc-a2-ref03-task1",
+  "project_id": "CC-A2-REF03",
+  "sender": "C",
+  "recipient": "W",
+  "type": "TASK_ASSIGNED",
+  "task_id": "REF03",
+  "correlation_id": "cc-a2-ref03-turn1",
+  "release_turn": false,
+  "release_correlation_id": null,
+  "created_at": "2026-12-01T09:18:35Z",
+  "requires_user": false,
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "5f05099171bfe735134a1fac7ad9ad2b416809a5",
+    "path": "tests/cc-a2/ref03/task.md"
+  }
+}
