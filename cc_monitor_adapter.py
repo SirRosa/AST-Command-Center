@@ -76,11 +76,21 @@ class FixtureBridge:
         # No side effect from this bridge before the synchronous A2 invocation.
         try:
             job = dict(claim)
-            if set(job) != {"event_id", "project", "lease", "url", "prompt"}:
+            fields = {"event_id", "project", "lease", "url", "prompt"}
+            if set(job) not in (fields, fields | {"local_resume"}):
+                return uncertain
+            if "local_resume" in job and job["local_resume"] is not True:
                 return uncertain
             if (job["project"] != target.project or job["url"] != target.url
-                    or not all(isinstance(v, str) and v for v in job.values())):
+                    or not all(isinstance(job[k], str) and job[k] for k in fields)):
                 return uncertain
+            with self.queue.db() as c:
+                row = c.execute("SELECT * FROM events WHERE id=?", (job["event_id"],)).fetchone()
+                if row is None:
+                    return uncertain
+                local = "local_resume" in row.keys() and row["local_resume"] == 1
+                if local != (job.get("local_resume") is True):
+                    return uncertain
             def result(outcome):
                 return Delivery(target, observation.generation, outcome, True,
                                 job["event_id"], job["lease"])
