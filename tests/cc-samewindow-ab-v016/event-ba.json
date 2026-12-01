@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "project_id": "CC-SAMEWINDOW-AB-V016",
+  "task_id": "AB",
+  "event_id": "v016-ba",
+  "correlation_id": "v016-ba-turn",
+  "sender": "B",
+  "recipient": "A",
+  "type": "REPORT_READY",
+  "created_at": "2026-12-01T18:07:11.011Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "126b2fb288941b506505ea473942b01b0c16d567",
+    "path": "tests/cc-samewindow-ab-v016/reply-b.md"
+  },
+  "release_turn": true,
+  "release_correlation_id": "v016-ab-turn",
+  "requires_user": false
+}
