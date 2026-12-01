@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "project_id": "CC-DEC012-REGISTERED-P04",
+  "event_id": "cc-reg-p04-check",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "type": "REPORT_READY",
+  "task_id": "P04",
+  "correlation_id": "cc-reg-p04-check-turn",
+  "created_at": "2026-12-01T16:18:26.468Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "1598ea578b63fc0a79a4ebe9803833de53d30a32",
+    "path": "tests/cc-dec012-reg-p04/check.md"
+  },
+  "release_turn": false,
+  "release_correlation_id": null,
+  "requires_user": false
+}
