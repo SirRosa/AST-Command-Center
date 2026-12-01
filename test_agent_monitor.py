@@ -41,6 +41,11 @@ class HookFixture:
         self.calls=[]
         self.allow=True
 
+    def targets(self,queue):
+        with queue.db() as c:
+            return [Target(row["project"],row["id"],row["url"])
+                    for row in c.execute("SELECT project,id,url FROM agents ORDER BY project,id")]
+
     def promote(self,queue,obs):
         self.calls.append(("promote",obs))
 
