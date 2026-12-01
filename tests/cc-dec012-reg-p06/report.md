@@ -1,0 +1,4 @@
+# P06 — CC-3 terminal report
+
+P06 actual input received; immutable verified receipt 1a3beb2edb2287e7817956250e3008795186ed0b.
+P05 reverse: BLOCKED_TARGET_FOREGROUND / NOT_RUN. Read-only preflight source 12915ae26e7e7c7aead3c0c62540466227d4f240 (exact blob f40f68215f7807ebfd56248c19581021b0c127fa); runner and staged reply pin checks passed before probe. Original ReMCP PID 28016 exited 1 after 65574 ms, WAIT_BINDING, TARGET_FOREGROUND, contacts=2, polls=0, taken=false, authorization_called=false, result_received=false, P05_RS_BINDING_NOT_OBSERVED_NO_ATTEMPT. No existing rs attempt at preflight start. No send, no new attempt marker, no retry, no automatic reconciliation. A3 designated receiver must be inactive/background, idle and empty with valid exact grant before a newly authorized attempt. No PWG mutation, no production deployment. P06 ends here; no listening or further live task.
