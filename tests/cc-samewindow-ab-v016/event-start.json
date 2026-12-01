@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "project_id": "CC-SAMEWINDOW-AB-V016",
+  "task_id": "AB",
+  "event_id": "v016-start",
+  "correlation_id": "v016-start-turn",
+  "sender": "CONTROL",
+  "recipient": "A",
+  "type": "TASK_ASSIGNED",
+  "created_at": "2026-12-01T18:04:00.805Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "ddfbe71183555f8144c1fedb257e115bbd2638e3",
+    "path": "tests/cc-samewindow-ab-v016/contract.md"
+  },
+  "release_turn": false,
+  "release_correlation_id": null,
+  "requires_user": false
+}
