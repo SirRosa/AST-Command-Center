@@ -72,3 +72,16 @@ Dyrygent zatwierdza kontrakt lokalnej promocji resume i cienki bridge adaptera; 
 ## 2026-12-01 — odbiór CC-C DEC-002
 
 RESUME_PROMOTION ACCEPTED_OFFLINE_SCOPED; CC-C przydział zakończony. Branch work/cc-c-scripts, head 55572e8009941f9c78ed9e3f329c712b46d278e2. Sprawdzono rzeczywisty ref, diff od 3cb0c60 (wyłącznie cc_requests.py, command_center.py, test_cc_requests.py i raport), raport i krytyczne ścieżki kodu. Windows CI 46613142579/job 142523215615: checkout b817a4ffb485b24a154973be206dd2d32d774a89, log 90/90 PASS (52 CC-C, w tym 29 promocji, 38 regresji). Późniejsze zmiany wyłącznie raport i usunięcie tymczasowego workflow. Linux NOT_RUN zgodnie z DEC-002. Lokalny event w tej samej kolejce, zastrzeżone ID, zwykłe claim pomijają resume; promocja i pre-effect guard wymagają pozytywnej obserwacji i niezależnego lifecycle_clear, po claim wymagana nowsza obserwacja; default fail-closed, fixture-only. Nie uznawać gotowości UI za dowód lifecycle. Zewnętrzny efekt nie jest atomowy z SQLite; integracja musi zachować jednokrotną autoryzację i UNCERTAIN bez retry. Hook CC-D opisany w tasks/CC-C-Delivery.md w przypiętym commicie; discovery, priorytet zwykłych zdarzeń, promote/claim/authorize_resume. Monitor integration NOT_RUN, live NOT_RUN. Nie scalano kodu, nie powtarzano testów, nie używano lokalnych slotów, PWG nietknięty. CC-C oczekuje wyłącznie ewentualnych konkretnych usterek integracyjnych; następny krok: odbiór CC-D i CC-A2, wspólne Windows CI. 
+
+## 2026-12-01 — CC-DEC-003
+
+[Decyzja](tasks/CC-DEC-003.md) c8215c4c8d3ba8c9010578e289edb9374f2da92d. Odbiór A2 5ee9fb2: PORT_ACCEPTED_SCOPED, Windows CI 46613399623/job 142524104140 6/6 real MV3 fixture (log zweryfikowany); RPC i sonda po 6/6 wg raportu, lokalnie nie powtarzano. REAL_READINESS BLOCKED: brak dostępu do wydzielonej rozmowy, brak pozytywnej gotowości, sonda BUSY/UNKNOWN, actual NOT_RUN. Odbiór D f105afe: ADAPTER_INTEGRATION_ACCEPTED_OFFLINE_SCOPED, Windows CI 46613353124/job 142524869233 38/38+14/14 oraz MANUAL_ONLY (log zweryfikowany); testował wcześniejszy A2 fixture, nie MV3 end-to-end. CC-C 55572e8 zakończony. Wszystkie delty rozłączne. Integracja PR #1/#2/#3 na integration/cc-mvp od 9d4a882; zweryfikowany head 8686d292504dd71c9422a3d96b11a3f827d86ff9 i diff 24 pliki zgodne z zakresem. Kod nie został scalony do main.
+
+| ID | Status / kolejny krok |
+|---|---|
+| CC-D | FINAL_INTEGRATION_VERIFY START_AUTHORIZED_OFFLINE na integration/cc-mvp; Windows CI pełnego drzewa i brakujący end-to-end MV3 |
+| CC-A2 | REAL_READINESS_REFERENCE START_AUTHORIZED_CONDITIONAL; wydzielony sandbox operatora, read-only oraz jednorazowy ręczny test; bez auto live |
+| CC-C | COMPLETE_ACCEPTED_OFFLINE_SCOPED, brak dalszego zadania |
+| Dyrygent | odbiór obu, decyzja o main i real PoC; produkcja BLOCKED, MANUAL_ONLY |
+
+Żadnych lokalnych zmian/procesów ani ingerencji w PWG. Do rzeczywistej obserwacji wymagane jest bezpieczne jednoznaczne udostępnienie sandboxu, a nie zmiana zabezpieczeń głównego profilu. Brak automatycznej wysyłki do czasu pozytywnego dowodu gotowości i oddzielnej decyzji. 
