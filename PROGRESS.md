@@ -34,3 +34,16 @@ Dowód Dyrygenta: 7a28ac14373fdfff861d3a20f316856390435eb5, odrębny klon %TEMP%
 
 - Zasady PWG v3 z main 9ae3888b880e984d6628f4ef931da805ac03faf7 zaadaptowane do Command Center: Parallel First, 15-minutowy checkpoint, Background First, ochrona kontekstu, zweryfikowane commity i rollback, izolacja testów, selektywna weryfikacja i raportowanie tylko dostaw/blokerów. Patrz AGENTS.md i CONDUCTORS.md. Nie importowano architektury ASTRA, reguł UE/MP ani zgód lokalnych innych projektów.
 - Nowy Dyrygent ma przejąć istniejący stan, zaplanować spójny rozwój MVP, zidentyfikować ścieżkę krytyczną i rozdzielić niezależne prace. Priorytet: techniczna diagnoza NOT_SENT, niezawodność transportu i gotowość rozmów, a następnie komunikacja inicjowana przez agentów i wznowienie po checkpointach. CDP jest opcją, nie wymogiem. Zachować ręczny panel, nie uruchamiać starego live POC, nie ingerować w PWG v3. Stan implementacji i wyniki testów bez zmian.
+
+## 2026-12-01 — przejęcie przez nowego Dyrygenta
+
+Decyzja [CC-DEC-001](tasks/CC-DEC-001-Parallel-MVP.md), commit 913453f4f6e334263f503c2aebae4b736d455a98. Przeczytano dokumenty main 58e56741fff22ee9b728b54a445e198f7c089660, istniejące dowody i publiczny interfejs Queue. Nie powtarzano testów ani audytu; nie sprawdzano lokalnego hosta. Ścieżka krytyczna: transport + niezależna gotowość -> integracja -> izolowany rzeczywisty PoC. Istniejąca infrastruktura pozostaje.
+
+| ID | Właściciel / gałąź | Status | Następny krok |
+|---|---|---|---|
+| CC-A2 | work/cc-a2-transport | START_AUTHORIZED_SCOPED / oczekuje uruchomienia chatu | diagnoza NOT_SENT i kandydat adaptera, fixture |
+| CC-C | work/cc-c-scripts | START_AUTHORIZED_SCOPED / oczekuje uruchomienia chatu | send_message.py, resume_agent.py, istniejąca kolejka |
+| CC-D | work/cc-d-monitor | START_AUTHORIZED_SCOPED / oczekuje uruchomienia chatu | agent_monitor.py, bezpieczna gotowość i fixture |
+| Integracja | Dyrygent | WAITING_DELIVERIES | odbiór SHA i minimalnych delt, rzeczywisty odbiór manualny i nowy PoC |
+
+GitHub/CI GRANTED; CC-A2 wyłącznie izolowana lekka diagnostyka/fixture i read-only ReMCP według decyzji; pozostałe lokalne sloty DENIED. DESKTOP DENIED wszystkim. PWG v3 nietknięty. Brak uruchomienia produkcji, procesów lub zmian hosta w tej turze. Rzeczywista autonomia nadal BLOCKED; weryfikacja nowego kodu/live NOT_RUN. Dyrygent dostarcza trzy osobne prompty operatorowi; nie deklaruje uruchomienia wykonawców bez rzeczywistego potwierdzenia.
