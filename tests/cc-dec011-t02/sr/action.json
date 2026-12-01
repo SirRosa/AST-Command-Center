@@ -1,0 +1,40 @@
+{
+  "project_id": "CC-DEC011-T02",
+  "task_id": "T02",
+  "sender": "S",
+  "recipient": "R",
+  "event_id": "t02-sr-challenge",
+  "correlation_id": "t02-sr-turn",
+  "contract_sha": "cd226140df53dd454cd2f204aff4d3082c4f7280",
+  "intent_commit": "e47eae455eda10117625b59ac731bfb233df93cb",
+  "nonce_sha256": "ebf4b68a0ad2132e2203b96b127c7cf8597dbcc3ea806f798dddddad195737c2",
+  "attempt": 1,
+  "invocation_reference": {
+    "tool": "ReMCP start_process/wait_for_process_output/read_process_output",
+    "pid": 1352,
+    "exit_code": 0,
+    "runtime_ms": 19197
+  },
+  "observed_result": {
+    "taken": true,
+    "result": {
+      "background": true,
+      "compositionAttempted": true,
+      "reason": "DRAFT_OR_TARGET_UNVERIFIED",
+      "sendInvoked": false,
+      "status": "UNCERTAIN"
+    },
+    "status": "UNCERTAIN",
+    "nonce_file_absent": true
+  },
+  "exact_target_verified": true,
+  "user_authorized": true,
+  "composer_idle_empty_verified": true,
+  "no_physical_input": true,
+  "no_manual_relay": true,
+  "no_retry": true,
+  "background_at_result": true,
+  "foreground_unchanged": null,
+  "cleanup_status": "Owned nonce removed; loopback server exited. Receiver draft state unresolved; extension remains installed pending operator removal. No automated clearing or retry.",
+  "status": "UNCERTAIN"
+}
