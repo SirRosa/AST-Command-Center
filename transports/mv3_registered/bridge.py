@@ -147,7 +147,9 @@ class RegisteredSession:
             return {"stage":self._stage,"observation":self._observation,
                     "contacts":self._contacts,"polls":self._polls,
                     "taken":self.taken,"authorization_called":self.authorize_called,
-                    "result_received":self.result is not None}
+                    "authorization_granted":self.allowed if self.authorize_called else None,
+                    "result_received":self.result is not None,
+                    "transport_result":dict(self.result) if self.result is not None else None}
 
     def wait_for_binding(self, timeout=60):
         if not 0<timeout<=95:raise ValueError("INVALID_BINDING_TIMEOUT")

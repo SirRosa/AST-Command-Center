@@ -15,13 +15,13 @@ function harness(opts={}){
  const chrome={
   runtime:{onStartup:listener,onInstalled:listener},
   action:{onClicked:listener,async setBadgeText(){},async setTitle(){}},
-  tabs:{onRemoved:listener,async get(id){trace.push("tab:"+id);assert.equal(id,1);return {id,url:route,status:"complete",active:!!opts.foreground,windowId:5}}},
+  tabs:{onRemoved:listener,async get(id){trace.push("tab:"+id);assert.equal(id,1);if(opts.postCheckError&&sent.length)throw Error("fixture tab unavailable after action");return {id,url:route,status:"complete",active:!!opts.foreground,windowId:5}}},
   windows:{async get(){return {focused:true}}},
   scripting:{async executeScript({target,args}){
    assert.equal(target.tabId,1);assert.deepEqual(Array.from(target.documentIds),[grant.doc]);
    assert.equal(args[0],route);trace.push("inject:"+args[1]);
    if(args[1]==="deliver"){
-    assert.equal(args[2],prompt);sent.push(args[2]);
+    assert.equal(args[2],prompt);if(opts.injectError)throw Error("fixture injection failed");sent.push(args[2]);
     return [{frameId:0,documentId:grant.doc,result:{status:"INPUT_ACTION_CONFIRMED",reason:"SEND_CLICK_RETURNED",compositionAttempted:true,sendInvoked:true,background:true}}];
    }
    return [{frameId:0,documentId:grant.doc,result:{status:opts.blocked?"NOT_SENT":"ARMABLE",reason:opts.blocked?"PRE_STOP_CONTROL_PRESENT":"OPERATOR_SCOPED_PREFLIGHT"}}];
@@ -55,7 +55,10 @@ function harness(opts={}){
  console.log("WORKER_REUSES_GRANT_FOR_DISTINCT_EVENTS_AND_REJECTS_REPLAY_PASS");
  h=harness({deny:true});await h.tick();assert.equal(h.sent.length,0);assert.equal(h.opts.result.reason,"QUEUE_AUTHORIZATION_DENIED");
  h=harness({noAck:true});await h.tick();assert.equal(h.sent.length,1);assert.equal(h.store.grants.some(g=>g.tabId===1),false);assert.ok(h.observed.includes("RESULT_UNACKNOWLEDGED"));
+ h=harness({postCheckError:true});await h.tick();assert.equal(h.sent.length,1);assert.equal(h.opts.result.reason,"POST_ACTION_TAB_CHECK_FAILED");assert.equal(h.opts.result.sendInvoked,true);assert.equal(h.opts.result.status,"UNCERTAIN");assert.equal(h.store.grants.some(g=>g.tabId===1),false);
+ h=harness({injectError:true});await h.tick();assert.equal(h.sent.length,0);assert.equal(h.opts.result.reason,"DELIVERY_INJECTION_UNVERIFIED");assert.equal(h.opts.result.sendInvoked,null);
  console.log("WORKER_AUTH_DENIAL_AND_UNACKNOWLEDGED_RESULT_REVOKE_PASS");
+ console.log("WORKER_POST_ACTION_FLAGS_PRESERVED_AND_INJECTION_FAILURE_DIAGNOSED_PASS");
  h=harness({target:"https://chatgpt.com/c/00000000-0000-0000-0000-000000000003"});await h.tick();assert.ok(h.observed.includes("NO_GRANTED_TARGET"));assert.ok(!h.trace.some(x=>x.startsWith("tab:")||x.startsWith("inject:")));
  h=harness({foreground:true});await h.tick();assert.ok(h.observed.includes("TARGET_FOREGROUND"));assert.ok(!h.trace.some(x=>x.startsWith("inject:")));
  h=harness({blocked:true});await h.tick();assert.ok(h.observed.includes("PREFLIGHT_BLOCKED"));assert.ok(!h.trace.includes("rpc:/poll"));

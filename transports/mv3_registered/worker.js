@@ -68,11 +68,12 @@ chrome.action.onClicked.addListener(async tab=>{
   }
   if(gs.length>=MAX_GRANTS){await badge(tab.id,"ERR","Grant limit; revoke an old grant first");return;}
   const g={tabId:tab.id,route:tab.url,binding:crypto.randomUUID().replace(/-/g,""),until:Date.now()+GRANT_MS,lastRequest:null};
-  // Arm validates current composer; no action or claim here.
-  const p=await inject(g,"arm");if(p.result?.status!=="ARMABLE"){await badge(tab.id,"ERR",p.result?.reason||"Preflight failed");return;}
+  // Binding grants only document identity, not readiness or permission to send.
+  // Active generation, drafts and foreground are checked independently at dispatch.
+  const p=await inject(g,"bind");if(p.result?.status!=="BOUND"){await badge(tab.id,"ERR",p.result?.reason||"DOCUMENT_BIND_FAILED");return;}
   g.doc=p.doc;if(!tabMatches(await chrome.tabs.get(tab.id),g))throw Error("TARGET_CHANGED");
-  gs.push(g);await save(gs);await badge(tab.id,"ARM","Session grant; registered route must still be verified by local Queue. Click to revoke.");
- }catch(_){await badge(tab.id,"ERR","Grant failed");}finally{busy=false;}
+  gs.push(g);await save(gs);await badge(tab.id,"BIND","Document grant stored; not READY. Exact Queue and background preflight still required. Click to revoke.");
+ }catch(_){await badge(tab.id,"ERR","DOCUMENT_BIND_OR_PERMISSION_FAILED");}finally{busy=false;}
 });
 chrome.tabs.onRemoved.addListener(async id=>{
  // Only local granted tab bindings. No discovery.
@@ -107,30 +108,44 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
    catch(_){await badge(g.tabId,"ARM","Grant retained; local broker absent or not accepting this route");await observe(target,"POLL_REJECTED");continue;}
    if(!a){await badge(g.tabId,"ARM","Granted; no authorized command");continue;}
    const req={binding:g.binding,request_id:a.request_id};
-   let result={status:"NOT_SENT",reason:"REQUEST_REJECTED",compositionAttempted:false,sendInvoked:false,background:null}, attempted=false;
+   let result={status:"NOT_SENT",reason:"REQUEST_REJECTED",compositionAttempted:false,sendInvoked:false,background:null}, attempted=false, stage="COMMAND_VALIDATION";
    try{
     if(!match(a,g)||a.request_id===g.lastRequest)throw Error("INVALID_OR_REPLAYED_COMMAND");
+    stage="SESSION_PERSIST";
     // Durable within the browser session before any authorization or composition.
     g.lastRequest=a.request_id;
     await chrome.storage.session.set({grants:gs});
+    stage="PROMPT_HASH";
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(a.prompt))),b=>b.toString(16).padStart(2,"0")).join("");
     if(digest!==a.prompt_sha256)throw Error("PROMPT_DIGEST_MISMATCH");
+    stage="TARGET_CHECK";
     const fresh=await chrome.tabs.get(g.tabId);
     if(!tabMatches(fresh,g)||(fresh.active&&(await chrome.windows.get(fresh.windowId)).focused)||Date.now()>=a.deadline)throw Error("TARGET_OR_FOREGROUND_CHANGED");
+    stage="PREFLIGHT_CHECK";
     const pre=await inject(g,"background","",a.deadline);
     if(pre.result?.status!=="ARMABLE")throw Error("PREFLIGHT_CHANGED");
     // Existing Queue claim authorization callback, exactly once before effect.
+    stage="QUEUE_AUTHORIZATION";
     const auth=await rpc("/authorize",req);
     if(auth.allowed!==true){result.reason="QUEUE_AUTHORIZATION_DENIED";}
     else{
+     stage="DELIVERY_INJECTION";
      attempted=true;
      result=(await inject(g,"deliver",a.prompt,a.deadline)).result;
+     if(!result||!["INPUT_ACTION_CONFIRMED","NOT_SENT","UNCERTAIN"].includes(result.status)||typeof result.reason!=="string")throw Error("INVALID_ACTION_RESULT");
+     stage="POST_ACTION_TAB_CHECK";
      const after=await chrome.tabs.get(g.tabId);
      if(!tabMatches(after,g)||(after.active&&(await chrome.windows.get(after.windowId)).focused)){
       result.status="UNCERTAIN";result.reason="POST_ACTION_TARGET_OR_FOREGROUND_CHANGED";
      }
     }
-   }catch(_){if(attempted)result={status:"UNCERTAIN",reason:"ACTION_RESULT_UNVERIFIED",compositionAttempted:null,sendInvoked:null,background:null};}
+   }catch(_){
+    if(attempted){
+     if(stage==="POST_ACTION_TAB_CHECK"&&result&&typeof result.compositionAttempted==="boolean"&&typeof result.sendInvoked==="boolean"){
+      result={...result,status:"UNCERTAIN",reason:"POST_ACTION_TAB_CHECK_FAILED"};
+     }else result={status:"UNCERTAIN",reason:"DELIVERY_INJECTION_UNVERIFIED",compositionAttempted:null,sendInvoked:null,background:null};
+    }else result.reason="PRE_"+stage+"_FAILED";
+   }
    let acknowledged=false;
    try{acknowledged=(await rpc("/result",{...req,result})).accepted===true;}catch(_){}
    // An ambiguous result acknowledgement is a reconciliation boundary, even
@@ -143,7 +158,7 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
    await badge(g.tabId,result.status==="INPUT_ACTION_CONFIRMED"?"DONE":"STOP",result.reason);
    // No automatic reissue. A fresh event must pass an independent Queue claim.
    // Uncertain drafts/actions revoke the grant; never clear a draft automatically.
-   if(result.status==="UNCERTAIN"||result.compositionAttempted===true&&result.status!=="INPUT_ACTION_CONFIRMED")await revoke("Uncertain action; reconcile before granting again");
+   if(result.status==="UNCERTAIN"||result.compositionAttempted===true&&result.status!=="INPUT_ACTION_CONFIRMED")await revoke(result.reason+"; reconcile before granting again");
   }
   await chrome.storage.session.set({grants:gs});
   if(!gs.length)await chrome.alarms.clear(ALARM);
@@ -164,6 +179,7 @@ async function operate(url,phase,prompt,deadline){
   if(Date.now()>=deadline)return "DEADLINE_EXPIRED";
   if(location.href!==url)return "ROUTE_CHANGED";
   if(document.readyState!=="complete")return "DOCUMENT_NOT_COMPLETE";
+  if(phase==="bind")return null;
   if(named(stop).length)return "STOP_CONTROL_PRESENT";
   if(phase!=="arm"&&(!bg()||foregroundSeen))return "FOREGROUND_OBSERVED";
   return null;
@@ -219,6 +235,8 @@ async function operate(url,phase,prompt,deadline){
  try{
   const before=stateProblem();
   if(before)return result("NOT_SENT","PRE_"+before);
+  // No composer inspection for an explicit document-only grant.
+  if(phase==="bind")return result("BOUND","DOCUMENT_IDENTITY_ONLY");
   const c=find();
   if(!c||!empty(c.e)||[...c.form.querySelectorAll(send)].some(e=>visible(e)&&enabled(e)))return result("NOT_SENT","COMPOSER_NOT_UNIQUE_EMPTY_OR_ATTACHMENT");
   if(phase!=="deliver")return result("ARMABLE","OPERATOR_SCOPED_PREFLIGHT");
