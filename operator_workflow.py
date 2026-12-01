@@ -63,10 +63,32 @@ def windows_acl(paths, *, create=False):
     require(os.name == "nt" and bool(paths))
     for path in paths:
         regular(path, directory=path.is_dir())
-    e = dict(os.environ, CC_OW_PATHS=json.dumps([str(p) for p in paths]),
-             CC_OW_CREATE="1" if create else "0")
-    # Use an encoded static script to avoid Windows command-line quoting
-    # differences (especially newlines and native-command arguments).
+    import base64
+    import csv
+    import re
+    # Native tools are invoked directly, not through PowerShell argument
+    # interpolation. Account name and SID remain local.
+    if create:
+        require(len(paths) == 1 and paths[0].is_dir())
+        p = subprocess.run(["whoami.exe", "/user", "/fo", "csv", "/nh"],
+                           capture_output=True, timeout=30)
+        require(p.returncode == 0)
+        rows = list(csv.reader(p.stdout.decode("utf-8", errors="replace").splitlines()))
+        require(len(rows) == 1 and len(rows[0]) == 2)
+        sid = rows[0][1].strip()
+        require(re.fullmatch(r"S-1-\d+(?:-\d+)+", sid))
+        principals = list(dict.fromkeys([sid, "S-1-5-18"]))
+        p = subprocess.run(["icacls.exe", str(paths[0]), "/grant:r",
+                            *["*" + s + ":(OI)(CI)F" for s in principals]],
+                           capture_output=True, timeout=30)
+        if p.returncode != 0:
+            raise ValueError("ACL creation failed (GRANT)")
+        p = subprocess.run(["icacls.exe", str(paths[0]), "/inheritance:r"],
+                           capture_output=True, timeout=30)
+        if p.returncode != 0:
+            raise ValueError("ACL creation failed (PROTECT)")
+    e = dict(os.environ, CC_OW_PATHS=json.dumps([str(p) for p in paths]))
+    # Encoded static script avoids Windows command-line quoting differences.
     script = r"""
 $ErrorActionPreference='Stop'
 $stage=10
@@ -74,26 +96,7 @@ try {
   [string[]]$paths=ConvertFrom-Json -InputObject $env:CC_OW_PATHS
   $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $system='S-1-5-18'
-  $allowed=@($sid,$system | Select-Object -Unique)
   if($paths.Count -lt 1){exit 11}
-  if($env:CC_OW_CREATE -eq '1'){
-    $stage=12
-    if($paths.Count -ne 1){exit 11}
-    $p=$paths[0]
-    $acl=Get-Acl -LiteralPath $p
-    $acl.SetAccessRuleProtection($true,$false)
-    foreach($rule in @($acl.Access)){ $acl.RemoveAccessRuleSpecific($rule) }
-    $inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
-    foreach($id in $allowed){
-      $principal=[Security.Principal.SecurityIdentifier]::new($id)
-      $rule=[Security.AccessControl.FileSystemAccessRule]::new(
-        $principal,[Security.AccessControl.FileSystemRights]::FullControl,
-        $inherit,[Security.AccessControl.PropagationFlags]::None,
-        [Security.AccessControl.AccessControlType]::Allow)
-      $acl.AddAccessRule($rule)
-    }
-    Set-Acl -LiteralPath $p -AclObject $acl
-  }
   $stage=13
   foreach($p in $paths){
     $acl=Get-Acl -LiteralPath $p
@@ -118,7 +121,6 @@ try {
   exit 0
 } catch { exit $stage }
 """
-    import base64
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                        env=e, capture_output=True, timeout=30)
