@@ -1,3 +1,9 @@
+# HANDOFF — Dyrygent CC-2 — aktualizacja DEC-010
+
+**CC-2 nadal prowadzi projekt; nie jest to polecenie wymiany.** Aktualny stan w PROGRESS.md i tasks/CC-DEC-010.md. DEC-008 przyjęty na main (PR #19, 314/314 Windows CI). CC-C P01 przyjęty runtime scoped/manual (PR #20, rzeczywiste GitHub/ReMCP, dwa ręczne potwierdzenia, zwolnienie W, końcowy ACK C, cleanup wg raportu; nie drugi release C). Nie powtarzać P01. CC-A2 turn binding przyjęty offline (14/14 Windows CI), PR #21 na integration/cc-dec-009 8f8dda2aba9558644bc7d338d047e9d49a9b54e6, oczekuje weryfikacji CC-D. A2 implementuje fixture cutover, C upraszcza powtarzalny operator-assisted workflow na osobnych gałęziach. Wszystkie lokalne sloty DENIED, GitHub/CI GRANTED. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED; auto transport/real lifecycle NOT_RUN. Bonusowy dashboard zachowany, nie bramka MVP. Następny krok: odbiór D/A2/C. Starsze handoffy poniżej są dowodami historycznymi.
+
+---
+
 # HANDOFF — Dyrygent CC-2 — aktualizacja DEC-009
 
 **CC-2 nadal prowadzi projekt; nie jest to polecenie wymiany.** Aktualny stan w PROGRESS.md i tasks/CC-DEC-009.md. CC-C rzeczywisty izolowany smoke ReMCP przyjęty scoped (337d49536c9fab2163c97c47669c494c19681e0f, PR #17); 10 kontroli, exit 0 i cleanup według raportu. CC-A2 ingress base przyjęty offline (19e7943e72db596b241338dab202f34e7e7e371c, 18/18 Windows CI), PR #18 na integration/cc-dec-008 6310dfdf17e83c506d9c69a2c8f1abcd8658746e, oczekuje weryfikacji CC-D. A2 implementuje turn binding na osobnej gałęzi, C ma warunkowy izolowany slot dla ręcznego pilota z rzeczywistym GitHub ingress, bez automatycznego UI, PWG, pulpitu, UE, heavy I/O i produkcji. D/A2 lokalne sloty DENIED. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED; auto transport/real lifecycle NOT_RUN. Następny krok: odbiór D/A2/C zgodnie z zależnościami DEC-009. Starsze handoffy poniżej są dowodami historycznymi.
