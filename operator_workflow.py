@@ -56,28 +56,113 @@ def credential_path(root, project, agent):
     return root / ("actor-" + digest([ident(project), ident(agent)]) + ".credential")
 
 
+def current_windows_sid():
+    import csv
+    import re
+    p = subprocess.run(["whoami.exe", "/user", "/fo", "csv", "/nh"],
+                       capture_output=True, timeout=30)
+    require(p.returncode == 0)
+    rows = list(csv.reader(p.stdout.decode("utf-8", errors="replace").splitlines()))
+    require(len(rows) == 1 and len(rows[0]) == 2)
+    sid = rows[0][1].strip()
+    require(re.fullmatch(r"S-1-\d+(?:-\d+)+", sid))
+    return sid
+
+
+def verify_dacl(path, allowed):
+    """Read the actual Windows DACL, not icacls display text or inherited assumptions.
+
+    Require a present DACL with only allow ACEs for the approved principals.
+    Each must have full access; directory rules must propagate to children.
+    Unknown ACE types and an unprotected session directory fail closed.
+    """
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    ptr = ct.c_void_p
+    ptr_out = ct.POINTER(ptr)
+    adv = ct.WinDLL("advapi32", use_last_error=True)
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    named = adv.GetNamedSecurityInfoW
+    named.argtypes = [wt.LPWSTR, wt.DWORD, wt.DWORD, ptr_out, ptr_out,
+                      ptr_out, ptr_out, ptr_out]
+    named.restype = wt.DWORD
+    control_fn = adv.GetSecurityDescriptorControl
+    control_fn.argtypes = [ptr, ct.POINTER(wt.WORD), ct.POINTER(wt.DWORD)]
+    control_fn.restype = wt.BOOL
+    info_fn = adv.GetAclInformation
+    info_fn.argtypes = [ptr, ptr, wt.DWORD, wt.DWORD]
+    info_fn.restype = wt.BOOL
+    ace_fn = adv.GetAce
+    ace_fn.argtypes = [ptr, wt.DWORD, ptr_out]
+    ace_fn.restype = wt.BOOL
+    sid_fn = adv.ConvertSidToStringSidW
+    sid_fn.argtypes = [ptr, ptr_out]
+    sid_fn.restype = wt.BOOL
+    free = kernel.LocalFree
+    free.argtypes = [ptr]
+    free.restype = ptr
+
+    class ACLSize(ct.Structure):
+        _fields_ = [("count", wt.DWORD), ("used", wt.DWORD), ("free", wt.DWORD)]
+
+    class AceHeader(ct.Structure):
+        _fields_ = [("kind", wt.BYTE), ("flags", wt.BYTE), ("size", wt.WORD)]
+
+    directory = path.is_dir()
+    dacl, descriptor = ptr(), ptr()
+    try:
+        # SE_FILE_OBJECT=1; DACL_SECURITY_INFORMATION=4.
+        status = named(str(path.absolute()), 1, 4, None, None, ct.byref(dacl),
+                       None, ct.byref(descriptor))
+        if status != 0:
+            raise ValueError("ACL read failed (Windows code %d)" % status)
+        require(bool(dacl.value) and bool(descriptor.value))
+        control, revision = wt.WORD(), wt.DWORD()
+        require(bool(control_fn(descriptor, ct.byref(control), ct.byref(revision))))
+        # SE_DACL_PRESENT and, for session directory, SE_DACL_PROTECTED.
+        require(control.value & 0x0004 and (not directory or control.value & 0x1000))
+        info = ACLSize()
+        require(bool(info_fn(dacl, ct.byref(info), ct.sizeof(info), 2)))
+        require(0 < info.count <= 64)
+        seen = set()
+        for i in range(info.count):
+            ace = ptr()
+            require(bool(ace_fn(dacl, i, ct.byref(ace))) and bool(ace.value))
+            header = AceHeader.from_address(ace.value)
+            # ACCESS_ALLOWED_ACE_TYPE; header + mask + minimum SID.
+            require(header.kind == 0 and header.size >= 16)
+            mask = wt.DWORD.from_address(ace.value + 4).value
+            sid_text = ptr()
+            try:
+                require(bool(sid_fn(ptr(ace.value + 8), ct.byref(sid_text))) and bool(sid_text.value))
+                sid = ct.wstring_at(sid_text.value)
+            finally:
+                if sid_text.value:
+                    free(sid_text)
+            require(sid in allowed)
+            # FILE_ALL_ACCESS; no inherit-only or no-propagate entries.
+            require(mask & 0x001F01FF == 0x001F01FF and not header.flags & 0x0C)
+            if directory:
+                require(header.flags & 0x03 == 0x03 and not header.flags & 0x10)
+            seen.add(sid)
+        require(seen == allowed)
+    finally:
+        if descriptor.value:
+            free(descriptor)
+
+
 def windows_acl(paths, *, create=False):
-    """Protect one newly-created session directory; verify inherited file ACLs.
+    """Protect one newly-created session directory; verify native DACLs.
     No token or route in a process argument or returned diagnostic.
     """
     require(os.name == "nt" and bool(paths))
     for path in paths:
         regular(path, directory=path.is_dir())
-    import base64
-    import csv
-    import re
-    # Native tools are invoked directly, not through PowerShell argument
-    # interpolation. Account name and SID remain local.
+    sid = current_windows_sid()
+    principals = list(dict.fromkeys([sid, "S-1-5-18"]))
     if create:
         require(len(paths) == 1 and paths[0].is_dir())
-        p = subprocess.run(["whoami.exe", "/user", "/fo", "csv", "/nh"],
-                           capture_output=True, timeout=30)
-        require(p.returncode == 0)
-        rows = list(csv.reader(p.stdout.decode("utf-8", errors="replace").splitlines()))
-        require(len(rows) == 1 and len(rows[0]) == 2)
-        sid = rows[0][1].strip()
-        require(re.fullmatch(r"S-1-\d+(?:-\d+)+", sid))
-        principals = list(dict.fromkeys([sid, "S-1-5-18"]))
         p = subprocess.run(["icacls.exe", str(paths[0]), "/grant:r",
                             *["*" + s + ":(OI)(CI)F" for s in principals]],
                            capture_output=True, timeout=30)
@@ -87,46 +172,8 @@ def windows_acl(paths, *, create=False):
                            capture_output=True, timeout=30)
         if p.returncode != 0:
             raise ValueError("ACL creation failed (PROTECT)")
-    e = dict(os.environ, CC_OW_PATHS=json.dumps([str(p) for p in paths]))
-    # Encoded static script avoids Windows command-line quoting differences.
-    script = r"""
-$ErrorActionPreference='Stop'
-$stage=10
-try {
-  [string[]]$paths=ConvertFrom-Json -InputObject $env:CC_OW_PATHS
-  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  $system='S-1-5-18'
-  if($paths.Count -lt 1){exit 11}
-  $stage=13
-  foreach($p in $paths){
-    $acl=Get-Acl -LiteralPath $p
-    $directory=(Get-Item -LiteralPath $p).PSIsContainer
-    if($directory -and -not $acl.AreAccessRulesProtected){exit 13}
-    $seen=@()
-    foreach($rule in $acl.Access){
-      $id=$rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
-      if(($id -ne $sid -and $id -ne $system) -or $rule.AccessControlType -ne 'Allow'){exit 14}
-      $full=[Security.AccessControl.FileSystemRights]::FullControl
-      if(($rule.FileSystemRights -band $full) -eq $full){
-        if($directory){
-          $needed=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
-          if(($rule.InheritanceFlags -band $needed) -ne $needed -or
-             $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None){exit 15}
-        }
-        $seen+= $id
-      }
-    }
-    if($seen -notcontains $sid -or $seen -notcontains $system){exit 15}
-  }
-  exit 0
-} catch { exit $stage }
-"""
-    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
-    p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                       env=e, capture_output=True, timeout=30)
-    # Safe stage code only; never relay PowerShell diagnostics with paths.
-    if p.returncode != 0:
-        raise ValueError("ACL verification failed (stage %d)" % p.returncode)
+    for path in paths:
+        verify_dacl(path, set(principals))
 
 
 class AttachedQueue(cc.Queue):
