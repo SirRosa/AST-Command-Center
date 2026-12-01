@@ -1,0 +1,27 @@
+# CC-A2 DEC-003 — reference preparation / operator gate
+
+Status PREPARED_OFFLINE / WAITING_FOR_OPERATOR_SANDBOX. DEC-003 authorizes read-only local diagnostics only after a clearly identified distinct logged-in sandbox, and one operator-manual delivery on a fresh isolated database. No accepted fixture reruns. No real observation, ACK, manual cycle or auto transport has yet run.
+
+## Minimal first operator action
+
+- In ordinary logged-in Chrome create two separate test conversations (or explicitly designate two existing exclusively-test conversations, neither PWG nor used for an active task). Use names `CC-A2-REF03-C` and `CC-A2-REF03-W`. Bootstrap each manually with e.g. "To wydzielony czat testowy CC-A2 REF03, rola C/W. Odpowiedz tylko GOTOWY. Nie wykonuj zadań do czasu otrzymania jawnego powiadomienia z kolejki." Let both responses finish. Do not send a task notification yet.
+- Leave W open and active, C available, confirm to CC-A2: "REF03 gotowe, C i W wydzielone i bezczynne; aktywna karta W; zezwalam na odczyt wyłącznie kontrolek tych rozmów." Do not send private URLs to chat or GitHub. No need to install an extension, restart Chrome, change debug flags, share credentials or grant desktop control.
+- On confirmation, CC-A2 can attempt targeted native accessibility read-only controls on the identified sandbox and exact URL locally (or use an already-authorized ordinary browser diagnostic channel if available). If it cannot safely target only the specified conversation, report inaccessible; no broad snapshots or output/history collection. Operator can manually report current state as reference, not automated READY. No physical input by CC-A2.
+
+## Measurement protocol
+
+Compare exact target/generation locally against operator-observed state:
+- idle: completed response, empty composer, no service restriction, no pending human action;
+- busy: observe once during the operator's single manual REF03 send, no further message to provoke state; if too brief, BUSY reference NOT_OBSERVED, never fabricate or repeat;
+- uncertain: loading/navigation, ambiguous/missing control, or unconfirmed service status; no extra send. Optional operator manual reload of sandbox only, if explicitly chosen; otherwise record unobserved.
+Use targeted read-only operational control metadata only, e.g. stop visible, composer unique/editable, send unique/enabled, focus/visibility where accessible. No text of responses or history, no private APIs. Compare timestamp and mapping with operator label; if no trustworthy positive signals for idle and service availability, classify UNKNOWN. Absence of Stop is never positive READY. A visible Stop is a negative signal, subject to verified control identity. Manual operator declaration does not make automated READY.
+
+## Single manual panel test (after sandbox confirmation)
+
+Fresh local data directory, fresh isolated source checkout and available loopback port (e.g. 8877 if free; never 8765). Use the existing manual operator_panel.py from verified source, no shared production checkout mutation. Start in PAUSED. Before exposing the panel, configure the local operator.json with max_deliveries=1, sources containing exactly one project source with allowed_event_ids ["cc-a2-ref03-task1","cc-a2-ref03-ack1"], voice_files={} (no new audio settings). Source repository SirRosa/AST-Command-Center, source branch cc-a2-readiness-reference, directory tests/cc-a2/ref03/events. Separate branch alias necessary: existing Operator.source and poll validate branch using ID, which rejects slash in work/cc-a2-transport. Alias is created from the task commit on assigned branch for this test only; do not alter main or integration/cc-mvp. Only W may append ACK there, no other event IDs.
+
+CC-A2 may prepare the isolated panel after operator identifies the sandbox; operator registers local URLs of C and W under project CC-A2-REF03 via existing panel, never in GitHub or chat. Poll while paused; exactly one queued task, no unexpected events. Operator verifies W is the exact idle conversation, resumes, reserves cc-a2-ref03-task1 with readiness checkbox, copies the generated notification, verifies W once more, pastes and sends manually exactly once. Operator confirms actual SENT, or UNCERTAIN if outcome cannot be established; if definitely not sent, mark NOT_SENT and pause rather than retry. Pause immediately after the single attempt. Do not send any other event or attempt again. Poll for ACK while paused; W's standalone TURN_RELEASED must be RECORDED and W IDLE if exact send and release verified, with task DELIVERED. If UNKNOWN delivery, reconcile only on independent evidence, never resend. Final check: actual Queue event/correlation/lease continuity, matching immutable GitHub ACK document and release event, no second reservation, no active processes or slots when done. Do not report SENT on busy transition alone.
+
+If local panel cannot be safely provisioned or the operator does not confirm the sandbox, keep statuses NOT_RUN/UNKNOWN/MANUAL_ONLY. Do not wait passively in a turn. No actual send by CC-A2, no automatic browser input. The verified port from DEC-002 remains fixture-only. Manual acceptance/receipt and independent real readiness are separate metrics.
+
+Rollback: close only the isolated panel; keep evidence local, no credentials or private URL publication. Existing production panel, legacy POC, main, integration and PWG unchanged.
