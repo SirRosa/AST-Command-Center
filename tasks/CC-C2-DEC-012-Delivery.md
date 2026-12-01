@@ -1,0 +1,17 @@
+# CC-C2 DEC-012 — MV3_CC_BRIDGE delivery
+
+Status: COMPLETE_OFFLINE_SCOPED / ACTUAL_WORKER_WIRING_PENDING. Assigned baseline 76aa89694520d9232014f2208af73c68c52294af; tested implementation 56df997a3505829ceecfa884d20bba115ea8f84e. T03 forward already accepted by conductor, not repeated; R proof immutable. Reverse T03 remains prioritized and follows A3's separate pinned instructions, not this offline adapter.
+
+## Delivered
+- cc_mv3_bridge.py: explicit isolated/operator-armed one-shot seam using the existing Queue, Target, Observation, Monitor lease guard, immutable event correlation and Queue-generated prompt. Existing claim, resources, pause, release, finish/reconcile and recovery remain authoritative. No new dispatcher, queue, registry, permission framework, browser client or UI.
+- Defaults remain MANUAL_ONLY; observe always UNKNOWN. No automatic readiness, resume or production activation. Exact registered route/event/correlation/binding, unexpired arm, caller confirmation and final claim authorization required. Mixed-project DB refused. Managed/resume fences retained. Never unpauses queue. Existing claim watermark and one-use in-memory arm prevent adapter reuse; queue paused before finish.
+- Confirmed input action remains UNCERTAIN until independently verified receiver proof and explicit existing Queue.reconcile. Known pre-effect NOT_SENT only requeues without automatic retry; ambiguous/missing/contradictory result or exception fails closed. No raw routes, prompts, tokens or page output in adapter result. Existing pause/claim checks cannot be atomic with external browser effect: isolated exclusivity and A3 final guards required.
+- Interface documented in tasks/CC-C2-DEC-012-Interface.md. Inspected actual A3 pin 4a6f499d75070f27c0e5f7687d0310b96d08fb49. Compatible sanitized T03 result envelope including optional OS sample and route-rejected no-take result. A3's current worker still formats fixed T03 challenges, not the generic Queue prompt. Its real narrow command binding and authorization callback are pending; no substitute worker created. Do not equate fixture success with actual worker integration or autonomous readiness.
+
+## Evidence
+- Windows focused GitHub Actions run 46668055752, job 142715353467: 14/14 PASS on 1a4c0c4a7780829038b067703398a04dbd6abc18.
+- Windows focused GitHub Actions run 46668337669, job 142716322374: 17/17 PASS on 56df997a3505829ceecfa884d20bba115ea8f84e. Actual run and job logs independently read; TESTED_SHA matches. New cases cover A3 sampled foreground envelope and no-take route rejection, malformed sample, default/pause, exact arm, queue order, positive action vs receipt, no-effect and restart, guard missing/duplicate, uncertain outcomes.
+- CI is isolated SQLite with fake command; actual browser/MV3 delivery NOT_RUN, actual receiver proof/reconciliation NOT_RUN for this adapter, combined integration NOT_RUN. Temporary branch-specific CI workflow removed after successful verification; final delta to tested pin is report plus workflow removal only.
+- Local host/slots UNUSED; no PWG mutation, no new process or service, no deployment, no repeat of prior accepted tests. GitHub only.
+
+Next: A3 reverse test takes priority (C2 ready to follow separately pinned instructions in next turn). A3 owns actual worker and must supply generic one-shot command/authorize binding for Queue prompt before assembled integration; D2 verifies the assembled candidate and actual transport evidence. Production MANUAL_ONLY, autonomous readiness UNKNOWN_BLOCKED. No further noncritical additions.
