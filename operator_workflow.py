@@ -65,34 +65,66 @@ def windows_acl(paths, *, create=False):
         regular(path, directory=path.is_dir())
     e = dict(os.environ, CC_OW_PATHS=json.dumps([str(p) for p in paths]),
              CC_OW_CREATE="1" if create else "0")
+    # Use an encoded static script to avoid Windows command-line quoting
+    # differences (especially newlines and native-command arguments).
     script = r"""
 $ErrorActionPreference='Stop'
-$paths=@($env:CC_OW_PATHS | ConvertFrom-Json)
-$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$system='S-1-5-18'
-if($env:CC_OW_CREATE -eq '1'){
-  if($paths.Count -ne 1){exit 2}
-  $p=$paths[0]
-  & icacls.exe $p /grant:r ('*'+$sid+':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' | Out-Null
-  if($LASTEXITCODE -ne 0){exit 2}
-  & icacls.exe $p /inheritance:r | Out-Null
-  if($LASTEXITCODE -ne 0){exit 2}
-}
-foreach($p in $paths){
-  $acl=Get-Acl -LiteralPath $p
-  if((Get-Item -LiteralPath $p).PSIsContainer -and -not $acl.AreAccessRulesProtected){exit 2}
-  $seen=@()
-  foreach($rule in $acl.Access){
-    $id=$rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
-    if(($id -ne $sid -and $id -ne $system) -or $rule.AccessControlType -ne 'Allow'){exit 2}
-    if(($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl){$seen+= $id}
+$stage=10
+try {
+  [string[]]$paths=ConvertFrom-Json -InputObject $env:CC_OW_PATHS
+  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $system='S-1-5-18'
+  $allowed=@($sid,$system | Select-Object -Unique)
+  if($paths.Count -lt 1){exit 11}
+  if($env:CC_OW_CREATE -eq '1'){
+    $stage=12
+    if($paths.Count -ne 1){exit 11}
+    $p=$paths[0]
+    $acl=Get-Acl -LiteralPath $p
+    $acl.SetAccessRuleProtection($true,$false)
+    foreach($rule in @($acl.Access)){ $acl.RemoveAccessRuleSpecific($rule) }
+    $inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    foreach($id in $allowed){
+      $principal=[Security.Principal.SecurityIdentifier]::new($id)
+      $rule=[Security.AccessControl.FileSystemAccessRule]::new(
+        $principal,[Security.AccessControl.FileSystemRights]::FullControl,
+        $inherit,[Security.AccessControl.PropagationFlags]::None,
+        [Security.AccessControl.AccessControlType]::Allow)
+      $acl.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $p -AclObject $acl
   }
-  if($seen -notcontains $sid -or $seen -notcontains $system){exit 2}
-}
+  $stage=13
+  foreach($p in $paths){
+    $acl=Get-Acl -LiteralPath $p
+    $directory=(Get-Item -LiteralPath $p).PSIsContainer
+    if($directory -and -not $acl.AreAccessRulesProtected){exit 13}
+    $seen=@()
+    foreach($rule in $acl.Access){
+      $id=$rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+      if(($id -ne $sid -and $id -ne $system) -or $rule.AccessControlType -ne 'Allow'){exit 14}
+      $full=[Security.AccessControl.FileSystemRights]::FullControl
+      if(($rule.FileSystemRights -band $full) -eq $full){
+        if($directory){
+          $needed=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+          if(($rule.InheritanceFlags -band $needed) -ne $needed -or
+             $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None){exit 15}
+        }
+        $seen+= $id
+      }
+    }
+    if($seen -notcontains $sid -or $seen -notcontains $system){exit 15}
+  }
+  exit 0
+} catch { exit $stage }
 """
-    p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+    import base64
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                        env=e, capture_output=True, timeout=30)
-    require(p.returncode == 0)
+    # Safe stage code only; never relay PowerShell diagnostics with paths.
+    if p.returncode != 0:
+        raise ValueError("ACL verification failed (stage %d)" % p.returncode)
 
 
 class AttachedQueue(cc.Queue):

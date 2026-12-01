@@ -104,8 +104,9 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(Path(original(path,*args)).resolve(),self.repo.resolve())
                 return "https://github.com/"+REPO+".git"
             return original(path,*args)
-        self.addCleanup(patch.stopall)
-        patch.object(cc,"git",side_effect=local_git).start()
+        mocked=patch.object(cc,"git",side_effect=local_git)
+        mocked.start()
+        self.addCleanup(mocked.stop)
 
     def event(self,eid,sender,recipient,correlation,kind,release=None):
         e=dict(schema_version=2,event_id=eid,project_id="P",sender=sender,recipient=recipient,
@@ -334,6 +335,18 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ow.write_json(path,{"version":1,"grants":["x"*262144]})
         self.assertEqual(ow.policy(self.home),old)
+
+    def test_acl_broadening_denied_before_credential_use(self):
+        import subprocess
+        self.provision()
+        root,_=ow.manifest(self.home,"S1")
+        cred=ow.credential_path(root,"P","W")
+        p=subprocess.run(["icacls.exe",str(cred),"/grant","*S-1-1-0:R"],
+                         capture_output=True,timeout=30)
+        self.assertEqual(p.returncode,0)
+        self.rejected(self.cli("W","status"))
+        self.assertEqual(ow.audit(self.home,"S1")["actors"][1]["state"],"CONFLICT_OR_SCOPE_UNAVAILABLE")
+        ow.revoke(self.home,"S1",approved=True)
 
 
 if __name__=="__main__":
