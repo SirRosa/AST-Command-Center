@@ -1,7 +1,8 @@
 /* Fixed, read-only isolated-world function. Do not collect text, draft, history,
  * response data, attributes with arbitrary values, private endpoints or network data. */
-function inspectControls(expectedUrl) {
+function inspectControls(expectedUrl, deadline) {
   const unknown=reason=>({state:"UNKNOWN",reason});
+  if (!Number.isFinite(deadline) || Date.now() >= deadline) return unknown("MEASUREMENT_EXPIRED");
   if (!/^https:\/\/chatgpt\.com\/c\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(expectedUrl)
       || location.href!==expectedUrl) return unknown("URL_MISMATCH");
   if (document.readyState!=="complete") return unknown("PAGE_NOT_READY");
