@@ -35,6 +35,25 @@ class Fixture:
         return replace(result, event_id=claim["event_id"], lease=claim["lease"])
 
 
+class HookFixture:
+    """A policy spy, not a CC-C implementation."""
+    def __init__(self):
+        self.calls=[]
+        self.allow=True
+
+    def promote(self,queue,obs):
+        self.calls.append(("promote",obs))
+
+    def claim(self,queue,obs,event_id,max_deliveries):
+        self.calls.append(("claim",obs))
+        return queue.claim(True,available={obs.target.url},
+                           max_deliveries=max_deliveries,event_id=event_id)
+
+    def authorize(self,queue,claim,obs):
+        self.calls.append(("authorize",obs))
+        return self.allow
+
+
 class MonitorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -262,6 +281,50 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(errors,[])
         self.assertCountEqual(results,["DELIVERED","WAITING"])
         self.assertEqual(sum(len(a.sends) for a in adapters),1)
+
+    def test_resume_hooks_observe_claim_authorize_order(self):
+        hooks=HookFixture()
+        m=Monitor(self.q,self.adapter,fixture=True,clock=self.clock,resume_hooks=hooks)
+        self.assertEqual(m.tick().status,"DELIVERED")
+        calls=[(name,obs.target.agent) for name,obs in hooks.calls]
+        self.assertEqual(calls,[("promote","C"),("promote","W"),("claim","W"),("authorize","W")])
+        self.assertTrue(all(obs.state=="READY" and obs.generation=="generation-1"
+                            for name,obs in hooks.calls))
+
+    def test_resume_hooks_only_fresh_ready(self):
+        hooks=HookFixture()
+        m=Monitor(self.q,self.adapter,fixture=True,clock=self.clock,resume_hooks=hooks)
+        self.adapter.change=lambda obs,count: replace(obs,state="UNKNOWN")
+        self.assertEqual(m.tick().status,"WAITING")
+        self.assertEqual(hooks.calls,[])
+        self.q.pause(True)
+        self.assertEqual(m.tick().status,"PAUSED")
+        self.assertEqual(hooks.calls,[])
+
+    def test_resume_policy_denies_effect(self):
+        hooks=HookFixture()
+        hooks.allow=False
+        m=Monitor(self.q,self.adapter,fixture=True,clock=self.clock,resume_hooks=hooks)
+        self.assertEqual(m.tick().status,"QUEUED")
+        self.assertEqual(self.adapter.sends,[])
+        self.assertEqual(hooks.calls[-1][0],"authorize")
+
+    def test_resume_hooks_never_enabled_in_manual_mode(self):
+        hooks=HookFixture()
+        m=Monitor(self.q,self.adapter,clock=self.clock,resume_hooks=hooks)
+        self.assertEqual(m.tick().status,"MANUAL_ONLY")
+        self.assertEqual(hooks.calls,[])
+
+    def test_resume_claim_exception_stops_dispatch(self):
+        hooks=HookFixture()
+        def bad(queue,obs,event_id,max_deliveries):
+            queue.claim(True,available={obs.target.url},event_id=event_id)
+            raise RuntimeError("private diagnostic")
+        hooks.claim=bad
+        m=Monitor(self.q,self.adapter,fixture=True,clock=self.clock,resume_hooks=hooks)
+        self.assertEqual(m.tick().status,"RECONCILE_REQUIRED")
+        self.assertEqual(self.state(),"DISPATCHING")
+        self.assertEqual(self.adapter.sends,[])
 
     def test_production_url_never_observed(self):
         self.q.register("P","R","https://chatgpt.com/c/00000000-0000-0000-0000-000000000000")
