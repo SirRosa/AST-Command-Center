@@ -1,3 +1,9 @@
+# HANDOFF — Dyrygent CC-2 — aktualizacja DEC-008
+
+**CC-2 nadal prowadzi projekt; nie jest to polecenie wymiany.** Aktualny stan: PROGRESS.md i tasks/CC-DEC-008.md. DEC-006 przyjęta/scalona (PR #14, 558d38eea83940902afa0a008a17f12c39cd96c1, 292/292 Windows + HTTP/worker). Raporty A2/C DEC-007 przyjęte offline i scalone PR #15/#16, baseline 1bb22c99f031d11cd3e7d8cdfaa9d21b82da2681. CC-C ma warunkowy slot wyłącznie izolowanego smoke ReMCP (bez PWG, pulpitu, UE, heavy I/O, produkcji), CC-A2 implementuje minimalny ingress offline, CC-D oczekuje konkretnego wyniku do integracji. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED, auto transport/real lifecycle NOT_RUN. Następny krok: rzeczywisty wynik C oraz niezależny odbiór A2. Starsze handoffy poniżej są dowodami historycznymi.
+
+---
+
 # HANDOFF — Dyrygent CC-2 — aktualizacja 2026-12-01
 
 **CC-2 przejął koordynację. Nie jest to polecenie wymiany CC-2.** Aktualny stan w końcowej sekcji PROGRESS.md i decyzji tasks/CC-DEC-007.md. DEC-005 scalona na main (9d97cc0e692acbe2b0964ace09681b89ff517141); A2/C DEC-006 przyjęte offline i zintegrowane na integration/cc-dec-006 (52593eb5291ed3b71c4ccc9eb62fb77fcdbddcbe), oczekują wspólnej weryfikacji CC-D. CC-C przygotowuje izolowany smoke, CC-A2 kontrakt ingress. GitHub/CI GRANTED, lokalne sloty DENIED. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED; auto transport/deployment NOT_RUN. Następny krok: odbiór CC-D, merge, oddzielnie autoryzowany smoke. Bez ingerencji w PWG. Poniższy handoff zachowany jako historyczny dowód, nie aktualne przydziały.
