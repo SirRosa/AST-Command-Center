@@ -1,0 +1,23 @@
+name: CC-A2 DEC-006 lifecycle Windows fixture
+on:
+  push:
+    branches: [work/cc-a2-chat-lifecycle]
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify exact checkout and run isolated lifecycle tests
+        shell: pwsh
+        run: |
+          $actual = git rev-parse HEAD
+          Write-Host "TESTED_SHA=$actual"
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          python -B -m unittest -v test_chat_lifecycle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

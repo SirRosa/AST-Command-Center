@@ -231,6 +231,10 @@ def check_checkpoint(c, previous, event):
                and previous["activated_seq"]<=prior["claim_seq"]<cp["seq"]
                and e["task_id"]==event["task_id"],"previous turn not confirmed for generation")
     for r,e in rows:
+        # A purely queued local resume has not started an additional turn.
+        # It is cancelled atomically by invalidate_resumes during cutover.
+        if r["local_resume"] and r["state"]=="QUEUED" and r["claim_seq"] is None and r["lease"] is None:
+            continue
         if e["recipient"]==agent and r["id"]!=prior["id"] and r["claim_seq"] is not None:
             cc.require(r["claim_seq"]<=prior["claim_seq"],"newer inbound attempt")
         if e["sender"]==agent and r["id"]!=cp["id"]:
@@ -335,7 +339,7 @@ class ChatLifecycle:
         return public(row_by_request(c,request_id))
 
     def adopt(self,sources,*,project,agent,request_id,generation,role,label,bootstrap,
-              operator_confirmed=False):
+              expected_route_digest,operator_confirmed=False):
         """Enroll already registered initial fixture route; no route change.
         Call before the first managed turn. Existing unmapped route is UNKNOWN.
         """
@@ -345,6 +349,8 @@ class ChatLifecycle:
         with self.q.db() as c:
             a=safe_boundary(c,project,agent)
             route=route_digest(a["url"])
+            cc.require(isinstance(expected_route_digest,str) and hmac.compare_digest(route,expected_route_digest),
+                       "operator route binding changed")
             old=c.execute("SELECT * FROM cl_generations WHERE request_id=?",(request_id,)).fetchone()
             if old is not None:
                 cc.require(old["state"]=="ACTIVE" and old["project"]==project and old["agent"]==agent
