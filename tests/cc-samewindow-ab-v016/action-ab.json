@@ -1,0 +1,42 @@
+{
+  "event_id": "v016-ab",
+  "correlation_id": "v016-ab-turn",
+  "event_commit": "a3743e48f83d5c73131b9510414ea1690cc57be1",
+  "document_commit": "367de33fc01cd57013f84fbec4ec824b5c45d8f8",
+  "prior_receipt": "8002e0971a59e81ce77eaa832c1eee2bf0db1b8e",
+  "invocation": {
+    "tool": "ReMCP",
+    "pid": 23316,
+    "exit_code": 0,
+    "runtime_ms": 47662
+  },
+  "observed": {
+    "scope": "ISOLATED_SAME_WINDOW_AB",
+    "prompt_sha256": "faf68d8109aeb4bb46f9d30f532dcd5969c95b1fc724725812712f79bcca1331",
+    "queue_state": "UNCERTAIN",
+    "input_status": "INPUT_ACTION_CONFIRMED",
+    "reason": "TRANSPORT_RESULT",
+    "diagnostics": {
+      "stage": "RESULT_RECEIVED",
+      "observation": "BINDING_OBSERVED",
+      "contacts": 1,
+      "polls": 2,
+      "taken": true,
+      "authorization_called": true,
+      "authorization_granted": true,
+      "result_received": true,
+      "transport_result": {
+        "background": true,
+        "compositionAttempted": true,
+        "reason": "SEND_CLICK_RETURNED",
+        "sendInvoked": true,
+        "status": "INPUT_ACTION_CONFIRMED"
+      }
+    },
+    "persisted_event_state": "UNCERTAIN",
+    "claim_recorded": true,
+    "paused": true
+  },
+  "receipt_verified": false,
+  "no_retry": true
+}
