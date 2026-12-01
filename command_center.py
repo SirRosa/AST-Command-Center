@@ -8,6 +8,7 @@ ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA = re.compile(r"^[a-f0-9]{40}$")
 CHAT = re.compile(r"^https://chatgpt\.com/c/[a-f0-9-]{36}$")
+LOCAL_RESUME_PREFIX = "cc-resume-"
 TYPES = {"TASK_ASSIGNED", "REPORT_READY", "CHECKPOINT_READY", "TURN_RELEASED", "BLOCKED"}
 FIELDS = {"schema_version","event_id","project_id","sender","recipient","type","task_id","correlation_id","created_at","document","release_turn","requires_user"}
 
@@ -19,6 +20,7 @@ def validate(e, repo):
     require(set(e)==(FIELDS if e["schema_version"]==1 else FIELDS|{"release_correlation_id"}), "invalid event fields")
     for k in ("event_id","project_id","sender","recipient","task_id","correlation_id"):
         require(isinstance(e[k],str) and ID.fullmatch(e[k]), "invalid "+k)
+    require(not e["event_id"].startswith(LOCAL_RESUME_PREFIX) and not e["correlation_id"].startswith(LOCAL_RESUME_PREFIX), "reserved local namespace")
     require(e["sender"]!=e["recipient"] and e["type"] in TYPES, "invalid routing/type")
     require(type(e["release_turn"]) is bool and type(e["requires_user"]) is bool, "invalid flags")
     if e["schema_version"]==2:
@@ -59,6 +61,8 @@ class Queue:
             if "claim_seq" not in columns:
                 c.execute("ALTER TABLE events ADD COLUMN claim_seq INTEGER")
                 c.execute("UPDATE events SET claim_seq=CAST(detail AS INTEGER) WHERE state='DISPATCHING' AND detail GLOB '[0-9]*'")
+            if "local_resume" not in columns:
+                c.execute("ALTER TABLE events ADD COLUMN local_resume INTEGER NOT NULL DEFAULT 0")
             c.execute("CREATE TABLE IF NOT EXISTS notices(event TEXT,kind TEXT,PRIMARY KEY(event,kind))")
     @contextlib.contextmanager
     def db(self):
@@ -119,7 +123,17 @@ class Queue:
             seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events").fetchone()[0]
             c.execute("INSERT INTO events(id,project,recipient,body,digest,state,lease,detail,seq) VALUES(?,?,?,?,?,?,NULL,NULL,?)",(e["event_id"],e["project_id"],e["recipient"],body,digest,state,seq))
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(e["event_id"],"ingest:"+state)); return True
-    def claim(self,fixture=False,available=None,max_deliveries=None,event_id=None):
+    def resume_targets(self):
+        from cc_requests import resume_targets
+        return resume_targets(self)
+    def promote_resume(self, observation, *, lifecycle_clear=False, max_age=5.0):
+        from cc_requests import promote_resume
+        return promote_resume(self, observation, lifecycle_clear=lifecycle_clear, max_age=max_age)
+    def authorize_resume(self, claim, observation, *, lifecycle_clear=False, max_age=5.0):
+        from cc_requests import authorize_resume
+        return authorize_resume(self, claim, observation, lifecycle_clear=lifecycle_clear, max_age=max_age)
+    def claim(self,fixture=False,available=None,max_deliveries=None,event_id=None, *,
+              resume_observation=None,resume_lifecycle_clear=False,resume_max_age=5.0):
         with self.db() as c:
             if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1": return None
             if max_deliveries is not None:
@@ -131,8 +145,14 @@ class Queue:
                 WHERE e.state='QUEUED' AND a.state='IDLE' AND (a.url LIKE 'http://127.0.0.1:%')=? AND e.retry_after<=?
                 AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=e.project)
                 AND NOT EXISTS (SELECT 1 FROM resource_requirements r JOIN resource_locks l ON l.resource=r.resource WHERE r.project=e.project AND r.agent=e.recipient)
-                ORDER BY e.seq""",(int(fixture),time.time()))
-            row=next((x for x in rows if available is None or x["url"] in available),None)
+                ORDER BY e.local_resume,e.seq""",(int(fixture),time.time())).fetchall()
+            row=None
+            for candidate in rows:
+                if available is not None and candidate["url"] not in available:continue
+                if candidate["local_resume"]:
+                    from cc_requests import resume_claim_allowed
+                    if not resume_claim_allowed(c,candidate,fixture,resume_observation,resume_lifecycle_clear,resume_max_age):continue
+                row=candidate;break
             # Targeted manual claim must not silently reserve a different event or skip an earlier eligible event for this agent.
             if row is None or (event_id is not None and row["id"]!=event_id):return None
             e=json.loads(row["body"]); lease=secrets.token_hex(24)
@@ -140,7 +160,12 @@ class Queue:
             c.execute("UPDATE events SET state='DISPATCHING',lease=?,claim_seq=?,detail=NULL WHERE id=?",(lease,watermark,row["id"]))
             c.execute("UPDATE agents SET state='DISPATCHING',correlation=? WHERE project=? AND id=?",(e["correlation_id"],row["project"],row["recipient"]))
             c.execute("INSERT INTO resource_locks SELECT resource,project,agent,? FROM resource_requirements WHERE project=? AND agent=?",(e["correlation_id"],row["project"],row["recipient"]))
-            return {"event_id":row["id"],"project":row["project"],"lease":lease,"url":row["url"],"prompt":prompt(e)}
+            job={"event_id":row["id"],"project":row["project"],"lease":lease,"url":row["url"],"prompt":prompt(e)}
+            if row["local_resume"]:
+                from cc_requests import record_resume_claim
+                record_resume_claim(c,row["id"])
+                job["local_resume"]=True
+            return job
     def released_after_claim(self,c,row):
         if row["claim_seq"] is None:return False
         sent=json.loads(row["body"])
@@ -155,6 +180,9 @@ class Queue:
         with self.db() as c:
             row=c.execute("SELECT * FROM events WHERE id=?",(event,)).fetchone()
             require(row is not None and row["state"]=="DISPATCHING" and secrets.compare_digest(row["lease"],lease),"invalid lease")
+            if row["local_resume"]:
+                from cc_requests import finish_resume
+                return finish_resume(self,c,row,outcome,reason)
             state={"SENT":"DELIVERED","NOT_SENT":"QUEUED","UNCERTAIN":"UNCERTAIN"}[outcome]
             astate={"SENT":"WORKING","NOT_SENT":"IDLE","UNCERTAIN":"UNCERTAIN"}[outcome]
             released=self.released_after_claim(c,row)
@@ -173,6 +201,9 @@ class Queue:
             require(r is not None and r["state"]=="UNCERTAIN","event is not uncertain")
             a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(r["project"],r["recipient"])).fetchone()
             require(a is not None and a["state"]=="UNCERTAIN","agent is not uncertain")
+            if r["local_resume"]:
+                from cc_requests import reconcile_resume
+                return reconcile_resume(self,c,r,outcome)
             released=self.released_after_claim(c,r)
             require(not (outcome=="NOT_SENT" and released),"matching release already received; resolve as SENT after verification")
             state,astate=("DELIVERED","IDLE" if released else "WORKING") if outcome=="SENT" else ("QUEUED","IDLE")
@@ -204,38 +235,59 @@ class Queue:
 def prompt(e):
     from urllib.parse import quote
     d=e["document"]; url="https://github.com/"+d["repository"]+"/blob/"+d["commit"]+"/"+quote(d["path"],safe="/")
+    if e["type"]=="RESUME_LOCAL":
+        return f"AST Command Center | RESUME | {e['event_id']}\nProjekt: {e['project_id']}; agent: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nKontynuuj wyłącznie niedokończone autoryzowane zadanie według checkpointu: {url}\nPrzestrzegaj bieżących decyzji i ograniczeń usługi. Zapisz kolejny checkpoint lub raport i zakończ turę."
     return f"AST Command Center | {e['type']} | {e['event_id']}\nProjekt: {e['project_id']}; nadawca: {e['sender']}; adresat: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nOdczytaj wskazany dokument przez GitHub: {url}\nWykonaj tylko autoryzowany zakres. Zapisz raport i zdarzenie zgodnie z kontraktem projektu (release_correlation_id = identyfikator kończonej tury, nie kolejnego zadania), a następnie zakończ turę. Nie nasłuchuj."
 
 def git(path,*args):
     env=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="Never")
     return subprocess.check_output(["git","-C",str(path),*args],stderr=subprocess.DEVNULL,timeout=30,env=env).decode("utf-8").strip()
 
-def poll(q,source):
+def fetch_source(source):
     path=Path(source["checkout"]); repo=source["repository"]; branch=source.get("branch","main")
     project=source["project"]; prefix=source.get("event_directory","events")
     require(REPO.fullmatch(repo) and ID.fullmatch(branch) and ID.fullmatch(project),"invalid source")
     require(re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*",prefix),"invalid event directory")
-    remote=git(path,"remote","get-url","origin").rstrip("/")
-    require(remote in ("https://github.com/"+repo,"https://github.com/"+repo+".git"),"unexpected origin")
-    git(path,"fetch","--no-tags","origin",branch)
-    head=git(path,"rev-parse","FETCH_HEAD")
-    # Only immutable JSON event files in this explicitly trusted checkout.
-    files=git(path,"ls-tree","-r","--name-only",head,prefix+"/").splitlines()
     allowed=source.get("allowed_event_ids")
     require(allowed is None or (isinstance(allowed,list) and all(isinstance(x,str) and ID.fullmatch(x) for x in allowed)),"invalid event allowlist")
+    remote=git(path,"remote","get-url","origin").rstrip("/")
+    require(remote in ("https://github.com/"+repo,"https://github.com/"+repo+".git"),"unexpected origin")
+    # Do not use shared FETCH_HEAD: polling and an explicit submission may fetch concurrently.
+    tracking="refs/remotes/origin/"+branch
+    git(path,"fetch","--no-tags","--no-write-fetch-head","origin","refs/heads/"+branch+":"+tracking)
+    head=git(path,"rev-parse",tracking+"^{commit}")
+    require(SHA.fullmatch(head),"invalid source head")
+    return path,repo,project,prefix,allowed,head
+
+def read_source_event(context, f, commit=None):
+    path,repo,project,prefix,allowed,head=context
+    require(isinstance(f,str) and re.fullmatch(re.escape(prefix)+r"/[A-Za-z0-9._-]+\.json",f),"invalid event path")
+    revision=head if commit is None else commit
+    require(isinstance(revision,str) and SHA.fullmatch(revision),"invalid event commit")
+    require(git(path,"cat-file","-t",revision)=="commit","event reference is not a commit")
+    if revision!=head:
+        git(path,"merge-base","--is-ancestor",revision,head)
+        require(git(path,"rev-parse",revision+":"+f)==git(path,"rev-parse",head+":"+f),"event changed or removed")
+    require(git(path,"cat-file","-t",revision+":"+f)=="blob","event is not a file")
+    require(int(git(path,"cat-file","-s",revision+":"+f))<=16384,"event too large")
+    e=validate(json.loads(git(path,"show",revision+":"+f)),repo)
+    require(f==prefix+"/"+e["event_id"]+".json","event filename mismatch")
+    require(e["project_id"]==project,"project mismatch")
+    require(allowed is None or e["event_id"] in allowed,"event not allowlisted")
+    d=e["document"]
+    require(git(path,"cat-file","-t",d["commit"])=="commit","document reference is not a commit")
+    git(path,"merge-base","--is-ancestor",d["commit"],revision)
+    require(git(path,"cat-file","-t",d["commit"]+":"+d["path"])=="blob","document is not a file")
+    return e
+
+def poll(q,source):
+    context=fetch_source(source)
+    path,repo,project,prefix,allowed,head=context
+    files=git(path,"ls-tree","-r","--name-only",head,prefix+"/").splitlines()
     events=[]; rejected=0; accepted=0; duplicate=0
     for f in files:
         if not re.fullmatch(re.escape(prefix)+r"/[A-Za-z0-9._-]+\.json",f):continue
-        try:
-            size=int(git(path,"cat-file","-s",head+":"+f))
-            require(size<=16384,"event too large")
-            e=validate(json.loads(git(path,"show",head+":"+f)),repo)
-            require(f==prefix+"/"+e["event_id"]+".json","event filename mismatch")
-            require(e["project_id"]==project,"project mismatch")
-            require(allowed is None or e["event_id"] in allowed,"event not allowlisted")
-            git(path,"merge-base","--is-ancestor",e["document"]["commit"],head)
-            git(path,"cat-file","-e",e["document"]["commit"]+":"+e["document"]["path"])
-            events.append(e)
+        try:events.append(read_source_event(context,f))
         except (ValueError,subprocess.SubprocessError,KeyError,TypeError):
             rejected+=1
     for e in sorted(events,key=lambda e:(e["created_at"],e["event_id"])):
