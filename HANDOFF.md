@@ -1,6 +1,6 @@
 # HANDOFF — Dyrygent CC-3 / 2026-12-01 15:33 CET
 
-**Aktualizacja decyzji użytkownika (2026-12-01):** obowiązuje globalny limit 6 aktywnych tur (1 Dyrygent, maks. 4 Wykonawców, 1 Tester), wspólny dla projektów i uwzględniający ręczne chaty. Nadzorca poza routingiem. Szczegóły w README.md i AGENTS.md; stary dashboard 42 miejsc nie jest wymaganiem. Wdrożenie strażnika przed autonomicznym pilotażem, bez zmiany bieżącego DEC-012. Nie jest to oficjalny limit OpenAI ani potwierdzenie wdrożenia.
+**Aktualizacja decyzji użytkownika (2026-12-01):** obowiązuje globalny limit 6 aktywnych tur (1 Dyrygent, maks. 4 Wykonawców, 1 Tester), wspólny dla projektów zarządzanych przez CC, bez niezależnych ręcznych rozmów użytkownika. Nadzorca poza routingiem. Szczegóły w README.md i AGENTS.md; stary dashboard 42 miejsc nie jest wymaganiem. Wdrożenie strażnika przed autonomicznym pilotażem, bez zmiany bieżącego DEC-012. Nie jest to oficjalny limit OpenAI ani potwierdzenie wdrożenia.
 
 ## Przejęcie odpowiedzialności
 CC-3 przejmuje pełną odpowiedzialność od CC-2. Jeden aktywny Dyrygent; CC-2 kończy koordynację. Najpierw aktualne AGENTS.md (autonomia DEC-011B), CONDUCTORS.md (§7), README.md, niniejsza sekcja, ostatnie wpisy PROGRESS.md oraz tasks/CC-DEC-012.md na main. Starsze wpisy są historyczne; nie wczytuj wszystkich raportów ani logów bez potrzeby. Aktualny stan weryfikuj przez rzeczywiste GitHub refs, diffs i dowody. Nie rozpoczynaj pracy od nowa.
