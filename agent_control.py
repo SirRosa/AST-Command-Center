@@ -159,6 +159,8 @@ class ScopedQueue(Queue):
             binding=scoped_binding(c,self.grant,self.action)
         if binding is None:
             # Preserve accepted legacy behavior and its test seams.
+            require(reference.get("fixture_attempt") is None,"fixture attempt not valid in legacy mode")
+            reference.pop("fixture_attempt",None)
             e=verified_event(sources,**reference)
             accepted=self.ingest(e,reference["repository"])
             with self.db() as c:
@@ -283,6 +285,8 @@ def main(argv=None, stdin=None, *, generation_resolver=None):
         for key in ("recipient", "event-id", "correlation-id", "repository", "commit", "path"):
             p.add_argument("--"+key, required=True)
         p.add_argument("--release-correlation-id", required=action=="reserve")
+        if action=="send":
+            p.add_argument("--fixture-attempt",help="Non-secret explicit fixture turn identity; never a credential")
     for action in ("resume-status", "cancel-resume"):
         p = subs.add_parser(action)
         p.add_argument("--release-correlation-id", required=True)
@@ -320,6 +324,8 @@ def main(argv=None, stdin=None, *, generation_resolver=None):
                 require("CHECKPOINT_READY" in grant["event_types"], "checkpoint denied")
             q.bound_sources = sources_for(home, project)
             method = send if action=="send" else reserve_resume
+            if args.get("fixture_attempt") is None:
+                args.pop("fixture_attempt",None)
             result = sanitized(method(q, q.bound_sources, project=project, sender=agent, **args))
         else:
             release = args["release_correlation_id"]
