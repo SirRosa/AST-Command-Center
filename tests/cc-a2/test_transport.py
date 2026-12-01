@@ -145,11 +145,30 @@ class Browser:
         return result["result"]
 
     def add(self,url,background):
-        tid=self.call("Target.createTarget",{"url":url,"background":background})["targetId"]
+        # Same bounded startup-only navigation pattern as MV3Browser.
+        # No retry of a queue claim, delivery, or actual conversation.
+        if url not in (self.base+"/fixture/c",self.base+"/fixture/w"):
+            raise ValueError("fixture navigation only")
+        tid=self.call("Target.createTarget",{"url":"about:blank","background":background})["targetId"]
         session=self.call("Target.attachToTarget",{"targetId":tid,"flatten":True})["sessionId"]
         tab=(tid,session)
         self.tabs[tid]=tab
         for _ in range(50):
+            if self.eval(tab,"document.readyState==='complete' && location.href==='about:blank'"):
+                break
+            time.sleep(.1)
+        else:
+            raise RuntimeError("isolated blank fixture target unavailable")
+        for attempt in range(3):
+            navigation=self.call("Page.navigate",{"url":url},session)
+            error=navigation.get("errorText")
+            if not error:
+                break
+            if error!="net::ERR_ABORTED" or attempt==2:
+                raise RuntimeError("fixture navigation rejected: "+str(error)[:100])
+            print("BRIDGE_FIXTURE_STARTUP_NAVIGATION_RETRY",attempt+1,flush=True)
+            time.sleep(.5)
+        for _ in range(150):
             if self.eval(tab,"document.readyState==='complete' && location.href==="+json.dumps(url)):
                 return tab
             time.sleep(.1)
