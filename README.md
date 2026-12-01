@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** MVP 0.3 — CHAT-ONLY / FINAL_INTEGRATION_ACCEPTED_SCOPED + MANUAL_REFERENCE_ACCEPTED_SCOPED — 2026-12-01. Windows CI 46615933043: 166/166 PASS + HTTP/Service Worker; pełny automatyczny cykl wyłącznie izolowany fixture. REF03: rzeczywisty ręczny odbiór i ACK/release potwierdzone. Domyślnie MANUAL_ONLY; real readiness UNKNOWN_BLOCKED, auto transport NOT_RUN. Trzy przydziały DEC-004 w realizacji. [Instrukcja panelu](OPERATOR.md), [aktualny stan](PROGRESS.md), [raport integracji](tasks/CC-D-Integration-Delivery.md).
+**Status:** MVP 0.3 — CHAT-ONLY / DEC-005_ACCEPTED_SCOPED — 2026-12-01. Windows CI 46627639960: 243/243 PASS + HTTP/Service Worker; DEC-005 merged to main. DEC-006 lifecycle and telemetry reporting accepted separately offline, combined integration awaiting CC-D. REF03 manual reference accepted; MANUAL_ONLY; real readiness UNKNOWN_BLOCKED, auto transport NOT_RUN. Current assignments: [DEC-007](tasks/CC-DEC-007.md), [PROGRESS.md](PROGRESS.md), [operator instructions](OPERATOR.md).
 
 ## Cel
 
@@ -58,7 +58,7 @@ Zaimplementowane interfejsy (odbiór offline/fixture, nie produkcja):
 
 ## Kolejne wymagania użytkownika — telemetria kontekstu i cykl życia rozmów (2026-12-01)
 
-**Status: PLAN / NOT_IMPLEMENTED.** Rozszerzenie docelowego Command Center; nie zastępuje krytycznej ścieżki CC-A2/CC-C/CC-D, nie zmienia ich bieżącej własności ani lokalnych slotów. Dyrygent ustala kolejność i odrębne przydziały po uwzględnieniu zależności.
+**Status: PARTIAL_OFFLINE_SCOPED.** Context telemetry base jest na main; reporting i fixture-only lifecycle na integration/cc-dec-006, oczekują wspólnej weryfikacji. Realna kalibracja, handoff i tworzenie chatów NOT_RUN. Aktualne przydziały w DEC-007 i PROGRESS.md; wymagania poniżej pozostają docelowe.
 
 ### 1. Context telemetry — estymacja ryzyka utraty kontekstu
 
@@ -112,9 +112,9 @@ Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center
 - [PROGRESS.md](PROGRESS.md) — aktualny stan, przydziały i dowody.
 - [HANDOFF.md](HANDOFF.md) — stan techniczny przekazany nowemu Dyrygentowi.
 
-### Aktualna kolejność realizacji — DEC-004 i dalsze zależności
+### Historyczny plan realizacji — DEC-004 i dalsze zależności
 
-Plan zbiorczy po sprawdzeniu wszystkich dotychczas zapisanych wymagań. Nie jest nowym przydziałem ani zmianą uprawnień; bieżące prace pozostają zgodne z [CC-DEC-004](tasks/CC-DEC-004.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
+Historyczny plan zbiorczy DEC-004; nie jest aktualnym przydziałem ani zmianą uprawnień. Aktualne przydziały: [CC-DEC-007](tasks/CC-DEC-007.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
 
 | Zakres | Stan i kolejność |
 |---|---|
@@ -129,7 +129,7 @@ Plan zbiorczy po sprawdzeniu wszystkich dotychczas zapisanych wymagań. Nie jest
 | Głos i współdzielone sloty | Istniejące mechanizmy scoped; pozostaje rzeczywisty odbiór głosu/odsłuchu i zgodności z protokołem pulpitu. Głos przy koniecznej interwencji, nie rutynowym przekazaniu raportu. Oddzielić slot fizycznego pulpitu od UE i logicznych blokad. |
 | Odbiór i wdrożenie | Windows/Chrome only; zweryfikowana instalacja/start/stop i rollback bez duplikowania procesów lub utraty kolejki. Izolowany nowy projekt testowy przed jakimkolwiek pilotażem. Multi-project routing i izolacja uprawnień, równoległa obsługa kilku Dyrygentów/Wykonawców bez kolizji. Następnie osobno autoryzowany ograniczony pilotaż PWG v3, dopiero po realnym odbiorze właściwych funkcji; bez modyfikowania działających agentów lub ich dokumentacji w obecnym zakresie. |
 
-Wymagania docelowe pozostają w planie niezależnie od tego, które są potrzebne do pierwszego użytecznego MVP. Nie mnożyć etapów, nie przebudowywać działającego rdzenia i nie blokować użytecznego odbioru przez funkcje dodatkowe. Jeśli niezależna diagnostyka nie daje pozytywnego dowodu gotowości, raportować faktyczny bloker oraz zachować ręczny fallback; żadna deklaracja autonomii na podstawie fixture. Wszyscy wykonawcy DEC-004 kontynuują bez zmiany przydziałów.
+Wymagania docelowe pozostają w planie niezależnie od tego, które są potrzebne do pierwszego użytecznego MVP. Nie mnożyć etapów, nie przebudowywać działającego rdzenia i nie blokować użytecznego odbioru przez funkcje dodatkowe. Jeśli niezależna diagnostyka nie daje pozytywnego dowodu gotowości, raportować faktyczny bloker oraz zachować ręczny fallback; żadna deklaracja autonomii na podstawie fixture. Aktualne przydziały i dowody znajdują się w PROGRESS.md.
 
 ### Kryteria odbioru
 
