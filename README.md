@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** MVP 0.3 — CHAT-ONLY / TRANSPORT_FIRST (DEC-012) — 2026-12-01. Accepted fixture integration: Windows CI 46650900107, 332/332 PASS + HTTP/Service Worker. P01 actual manual roundtrip accepted. T03 actual MV3 background one-way communication corroborated by conductor (independent D2 acceptance pending); reciprocal UI delivery NOT_RUN, autonomous readiness UNKNOWN_BLOCKED. Production MANUAL_ONLY. Prioritize reciprocal proof and minimal bridge integration; other work remains frozen. Current assignments: [DEC-012](tasks/CC-DEC-012.md), [PROGRESS.md](PROGRESS.md), [operator instructions](OPERATOR.md).
+**Status:** MVP 0.3 — CHAT-ONLY / TRANSPORT_FIRST (DEC-012) — 2026-12-01. Dyrygent CC-3 handoff. T03 actual MV3 background one-way communication independently accepted (CC-D2); reciprocal UI delivery NOT_RUN at last inspected refs, autonomous readiness UNKNOWN_BLOCKED. C2 bridge 17/17 Windows fixture tests PASS, actual worker wiring pending. Accepted base regression 332/332 + HTTP/Service Worker. Production MANUAL_ONLY; prioritize reverse proof and minimal integration, other work frozen. Current assignments: [DEC-012](tasks/CC-DEC-012.md), [PROGRESS.md](PROGRESS.md), [HANDOFF.md](HANDOFF.md).
 
 ## Cel
 
@@ -167,4 +167,4 @@ Wymagania docelowe pozostają w planie niezależnie od tego, które są potrzebn
 - [ ] Panel, pauza i podstawowe blokady działają. Brak prywatnych danych w repozytorium.
 - [ ] Rzeczywisty commit oraz krótki raport PASS/FAIL/BLOCKED. Nie deklarować pełnej autonomii bez udanego testu rzeczywistej komunikacji.
 
-**Aktualny stan:** integracja offline i ręczna referencja REF03 zaakceptowane scoped. T03 realne jednokierunkowe dostarczenie MV3 w tle potwierdzone przez Dyrygenta, niezależny odbiór D2 oczekuje; realna automatyczna gotowość i zwrotna dostawa nadal niezweryfikowane. Dalsze decyzje i dowody w PROGRESS.md; tryb produkcyjny nieuruchomiony.
+**Aktualny stan:** integracja offline i ręczna referencja REF03 zaakceptowane scoped. T03 realne jednokierunkowe dostarczenie MV3 w tle niezależnie zaakceptowane przez D2; realna automatyczna gotowość i zwrotna dostawa nadal niezweryfikowane. Dalsze decyzje i dowody w PROGRESS.md; tryb produkcyjny nieuruchomiony.
