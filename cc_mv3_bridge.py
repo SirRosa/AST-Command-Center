@@ -43,14 +43,24 @@ class Attempt:
 def classify(raw):
     """Pinned T03 sanitized response shape; input action is not delivery."""
     uncertain = ("UNCERTAIN", "UNCERTAIN", "TRANSPORT_RESULT")
-    if type(raw) is not dict or set(raw) != {"taken", "result", "status"}:
+    fields = {"taken", "result", "status"}
+    if type(raw) is not dict or set(raw) not in (fields, fields | {"os_foreground_sample"}):
         return uncertain
+    if "os_foreground_sample" in raw:
+        sample = raw["os_foreground_sample"]
+        if (type(sample) is not dict or set(sample) != {"samples", "changes", "available"}
+                or any(type(sample[k]) is not int or sample[k] < 0 for k in ("samples", "changes"))
+                or type(sample["available"]) is not bool
+                or sample["changes"] > max(0, sample["samples"] - 1)
+                or sample["available"] != (sample["samples"] > 0)):
+            return uncertain
+        # Samples describe OS observations, not proof of continuous foreground invariance.
     if type(raw["taken"]) is not bool:
         return uncertain
     v = raw["result"]
     if raw["taken"] is False and v is None and raw["status"] == "NOT_SENT":
         return ("NOT_SENT", "NOT_SENT", "PRE_INJECTION_ERROR")
-    if raw["taken"] is not True or type(v) is not dict:
+    if type(v) is not dict:
         return uncertain
     fields = {"status", "reason", "compositionAttempted", "sendInvoked", "background"}
     if (set(v) != fields or v["status"] != raw["status"]
@@ -59,12 +69,13 @@ def classify(raw):
             or any(type(v[k]) not in (bool, type(None))
                    for k in ("compositionAttempted", "sendInvoked", "background"))):
         return uncertain
-    if (v["status"] == "INPUT_ACTION_CONFIRMED"
+    if (raw["taken"] is True and v["status"] == "INPUT_ACTION_CONFIRMED"
             and v["reason"] == "SEND_CLICK_RETURNED"
             and all(v[k] is True for k in ("compositionAttempted", "sendInvoked", "background"))):
         return ("UNCERTAIN", "INPUT_ACTION_CONFIRMED", "TRANSPORT_RESULT")
     if (v["status"] == "NOT_SENT" and v["compositionAttempted"] is False
-            and v["sendInvoked"] is False):
+            and v["sendInvoked"] is False
+            and (raw["taken"] is True or v["reason"] == "REGISTERED_ROUTE_CHANGED_OR_UNAVAILABLE")):
         return ("NOT_SENT", "NOT_SENT", "PRE_INJECTION_ERROR")
     return uncertain
 

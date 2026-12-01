@@ -167,6 +167,30 @@ class BridgeTests(unittest.TestCase):
         out = self.run_armed(bad)
         self.assertEqual((out.queue_state,out.input_status),("UNCERTAIN","UNCERTAIN"))
 
+    def test_a3_sampled_foreground_result_supported(self):
+        def sampled(cmd, authorize):
+            self.assertTrue(authorize())
+            return dict(response(), os_foreground_sample=dict(samples=100,changes=0,available=True))
+        out = self.run_armed(sampled)
+        self.assertEqual((out.queue_state,out.input_status),("UNCERTAIN","INPUT_ACTION_CONFIRMED"))
+
+    def test_a3_route_rejected_before_take(self):
+        def rejected(cmd, authorize):
+            self.assertTrue(authorize())
+            return dict(taken=False,status="NOT_SENT",result=dict(status="NOT_SENT",
+                reason="REGISTERED_ROUTE_CHANGED_OR_UNAVAILABLE",compositionAttempted=False,
+                sendInvoked=False,background=None),
+                os_foreground_sample=dict(samples=0,changes=0,available=False))
+        out = self.run_armed(rejected)
+        self.assertEqual((out.queue_state,out.input_status),("QUEUED","NOT_SENT"))
+
+    def test_malformed_sample_cannot_confirm_action(self):
+        def malformed(cmd, authorize):
+            self.assertTrue(authorize())
+            return dict(response(), os_foreground_sample=dict(samples=1,changes=2,available=True))
+        out = self.run_armed(malformed)
+        self.assertEqual((out.queue_state,out.input_status),("UNCERTAIN","UNCERTAIN"))
+
     def test_restart_after_claim_uses_existing_recovery(self):
         self.q.pause(False)
         claim = self.q.claim(event_id="task1",available={R},max_deliveries=1)
