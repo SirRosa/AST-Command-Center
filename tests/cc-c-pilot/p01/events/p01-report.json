@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "event_id": "p01-report",
+  "project_id": "CC-DEC009-P01",
+  "sender": "W",
+  "recipient": "C",
+  "type": "REPORT_READY",
+  "task_id": "P01",
+  "correlation_id": "p01-report1",
+  "created_at": "2026-12-01T11:53:15Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "466b9f74464adfc362afe89ca94a947178146c77",
+    "path": "tests/cc-c-pilot/p01/report.md"
+  },
+  "release_turn": true,
+  "release_correlation_id": "p01-turn1",
+  "requires_user": false
+}
