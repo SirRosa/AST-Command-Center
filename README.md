@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** MVP 0.3 — CHAT-ONLY / FINAL_INTEGRATION_ACCEPTED_SCOPED — 2026-12-01. Kod panelu, kolejki, skryptów komunikacji i wznowienia oraz monitora i portu MV3 zintegrowany na main. Windows CI 46615933043: 166/166 PASS + HTTP/Service Worker; pełny cykl wyłącznie izolowany fixture. Domyślnie MANUAL_ONLY; rzeczywista gotowość i automatyczny transport ChatGPT niezweryfikowane, brak wdrożenia. [Instrukcja panelu](OPERATOR.md), [aktualny stan](PROGRESS.md), [raport integracji](tasks/CC-D-Integration-Delivery.md).
+**Status:** MVP 0.3 — CHAT-ONLY / FINAL_INTEGRATION_ACCEPTED_SCOPED + MANUAL_REFERENCE_ACCEPTED_SCOPED — 2026-12-01. Windows CI 46615933043: 166/166 PASS + HTTP/Service Worker; pełny automatyczny cykl wyłącznie izolowany fixture. REF03: rzeczywisty ręczny odbiór i ACK/release potwierdzone. Domyślnie MANUAL_ONLY; real readiness UNKNOWN_BLOCKED, auto transport NOT_RUN. Trzy przydziały DEC-004 w realizacji. [Instrukcja panelu](OPERATOR.md), [aktualny stan](PROGRESS.md), [raport integracji](tasks/CC-D-Integration-Delivery.md).
 
 ## Cel
 
@@ -32,11 +32,11 @@ Przykładowe powiadomienia: „Agent GP010D ma do przedstawienia raport na GitHu
 
 ## Kierunek proponowany przez użytkownika — komunikacja inicjowana przez agentów (2026-12-01)
 
-**Status: PLAN / NOT_IMPLEMENTED. Transport automatyczny: BLOCKED.** Rozwijamy istniejący Command Center, bez lokalnego LLM, bez nowego systemu kolejek i bez zmiany decyzji CHAT-ONLY. Użytkownik zatwierdził zapis koncepcji, nie uruchomienie autonomii ani zmianę warunków bezpieczeństwa.
+**Status: IMPLEMENTED_OFFLINE_SCOPED / REAL_TRANSPORT_BLOCKED.** Trzy komponenty zintegrowane na main, potwierdzone przez Windows CI i syntetyczny pełny cykl. Rzeczywista automatyczna gotowość i transport nieodebrane. Rozwijamy istniejący Command Center, bez lokalnego LLM, bez nowego systemu kolejek i bez zmiany decyzji CHAT-ONLY.
 
 ### Dwa wejścia skryptowe i wspólny monitoring
 
-Nazwy robocze (nie istniejące jeszcze interfejsy):
+Zaimplementowane interfejsy (odbiór offline/fixture, nie produkcja):
 
 - `send_message.py`: agent zapisuje raport, decyzję lub polecenie na GitHubie, weryfikuje commit i przed końcem odpowiedzi wywołuje przez ReMCP lokalny skrypt z identyfikatorem projektu, nadawcy, odbiorcy i referencją do zdarzenia/dokumentu. Command Center trwale przyjmuje żądanie, sprawdza routing oraz stan odbiorcy. Agent otrzymuje potwierdzenie przyjęcia do kolejki, nie musi czekać na reakcję odbiorcy. Dyrygent i Wykonawca korzystają z tego samego mechanizmu w obie strony. Przy braku potwierdzonego transportu przygotowuje się wiadomość do ręcznego przekazania.
 - `resume_agent.py`: jeśli agent zbliża się do własnego projektowego checkpointu 15 minut i musi zakończyć turę mimo niezakończonego zadania, zapisuje i weryfikuje checkpoint z następnym krokiem, po czym przez ReMCP rejestruje jednorazowe żądanie wznowienia własnej rozmowy przed końcem odpowiedzi. Niezależny lokalny proces pozostaje aktywny po zakończeniu wywołania. Po potwierdzeniu zwolnienia tury i gotowości rozmowy przygotowuje krótkie polecenie kontynuacji z odnośnikiem do checkpointu. Wysyłka automatyczna wyłącznie po technicznym potwierdzeniu niezawodności transportu; do tego czasu ręczne wznowienie. Nie jest to mechanizm obchodzenia limitów ChatGPT, resetowania limitów, automatycznego ponawiania po odmowie lub po ograniczeniu usługi. Zwykły zapis postępu nie wymusza zakończenia tury.
@@ -112,6 +112,25 @@ Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center
 - [PROGRESS.md](PROGRESS.md) — aktualny stan, przydziały i dowody.
 - [HANDOFF.md](HANDOFF.md) — stan techniczny przekazany nowemu Dyrygentowi.
 
+### Aktualna kolejność realizacji — DEC-004 i dalsze zależności
+
+Plan zbiorczy po sprawdzeniu wszystkich dotychczas zapisanych wymagań. Nie jest nowym przydziałem ani zmianą uprawnień; bieżące prace pozostają zgodne z [CC-DEC-004](tasks/CC-DEC-004.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
+
+| Zakres | Stan i kolejność |
+|---|---|
+| Trwały rdzeń: GitHub, SQLite, routing, korelacja, deduplikacja, pauza, odzyskanie, zasoby | ACCEPTED_OFFLINE_SCOPED; zachować istniejące rozwiązania. |
+| send_message.py, resume_agent.py, agent_monitor.py | ACCEPTED_OFFLINE_SCOPED; pełna integracja z MV3 sprawdzona w fixture; jeden wspólny lekki monitor, nie proces per agent. |
+| Rzeczywista gotowość/transport | Ścieżka krytyczna, CC-A2 w DEC-004; ustalić wiarygodny stan READY/BUSY/UNKNOWN i potwierdzenie konkretnego zdarzenia. REF03 ręczny ACK zaakceptowany; nie powtarzać. Bez pozytywnej gotowości nadal MANUAL_ONLY, bez obchodzenia ograniczeń. Po dowodzie i osobnej decyzji: ograniczony realny test obu kierunków, rzeczywistego checkpointu i jednorazowego wznowienia, kolizji oraz rekoncyliacji; dopiero potem odbiór autonomii. |
+| Samodzielna obsługa przez agentów | CC-C w DEC-004: lokalny interfejs maszynowy przez ReMCP, współpracujący z istniejącymi skryptami. Dyrygenci i Wykonawcy samodzielnie przekazują zadania, raporty i żądania wznowienia; autoryzacja w obrębie projektu/roli, bez sztucznego READY/SENT. Panel dla użytkownika: nadzór, decyzje, konfiguracja i awarie, nie obowiązkowe kliknięcia w normalnym cyklu. |
+| Panel | CC-D w DEC-004: naprawić rzeczywiste Forbidden/Not found i test normalnego formularza Chrome, zachować kontrolę dostępu. |
+| Context telemetry | PLAN: agregaty per agent/generacja, wiadomości, znaki, checkpointy, narzędzia/repo/CI z wiarygodnych źródeł, w tym ręcznie dostarczone pomiary, empiryczna kalibracja i ostrzeżenia przed handoffem, bez rzekomego procentu faktycznego kontekstu. Zbieranie dostępnych metryk z własnego systemu/GitHub może być równoległe po przydziale; nie zależy od automatycznej wysyłki i nie opóźnia jej odbioru. |
+| Chat lifecycle | PLAN: tworzenie, nazwy, bootstrap, lokalny rejestr/generacja, wymiana Wykonawców i Dyrygentów, przeniesienie własności i kolejki po zweryfikowanym handoffie. Fixture i ręcznie zatwierdzone kroki przed automatyzacją; pełny cykl zależny od potwierdzonego transportu. |
+| Zarządzanie kartami i zasobami | PLAN: rozróżniać pracujących, oczekujących, zakończonych i niepewnych; nie wymagać 50 stale otwartych kart. Bezpiecznie usypiać/zamykać wyłącznie zweryfikowane bezczynne karty zarządzane przez CC, nie usuwać rozmów; ponowne otwarcie sprawdza tożsamość/generację/gotowość, nie wysyła do niezweryfikowanej rozmowy. Nigdy nie zamykać aktywnych lub niepewnych i nie dotykać cudzych kart. Ograniczony pool po dowodzie transportu, rzeczywisty pomiar RAM/CPU i liczby kart, bez lokalnego LLM, bez arbitralnych progów blokujących pracę. |
+| Głos i współdzielone sloty | Istniejące mechanizmy scoped; pozostaje rzeczywisty odbiór głosu/odsłuchu i zgodności z protokołem pulpitu. Głos przy koniecznej interwencji, nie rutynowym przekazaniu raportu. Oddzielić slot fizycznego pulpitu od UE i logicznych blokad. |
+| Odbiór i wdrożenie | Windows/Chrome only; zweryfikowana instalacja/start/stop i rollback bez duplikowania procesów lub utraty kolejki. Izolowany nowy projekt testowy przed jakimkolwiek pilotażem. Multi-project routing i izolacja uprawnień, równoległa obsługa kilku Dyrygentów/Wykonawców bez kolizji. Następnie osobno autoryzowany ograniczony pilotaż PWG v3, dopiero po realnym odbiorze właściwych funkcji; bez modyfikowania działających agentów lub ich dokumentacji w obecnym zakresie. |
+
+Wymagania docelowe pozostają w planie niezależnie od tego, które są potrzebne do pierwszego użytecznego MVP. Nie mnożyć etapów, nie przebudowywać działającego rdzenia i nie blokować użytecznego odbioru przez funkcje dodatkowe. Jeśli niezależna diagnostyka nie daje pozytywnego dowodu gotowości, raportować faktyczny bloker oraz zachować ręczny fallback; żadna deklaracja autonomii na podstawie fixture. Wszyscy wykonawcy DEC-004 kontynuują bez zmiany przydziałów.
+
 ### Kryteria odbioru
 
 - [ ] Dwie testowe rozmowy: utworzenie/rejestracja i dokładne nazwy, poprawne adresowanie niezależnie od kolejności kart i zmian tytułu.
@@ -121,4 +140,4 @@ Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center
 - [ ] Panel, pauza i podstawowe blokady działają. Brak prywatnych danych w repozytorium.
 - [ ] Rzeczywisty commit oraz krótki raport PASS/FAIL/BLOCKED. Nie deklarować pełnej autonomii bez udanego testu rzeczywistej komunikacji.
 
-**Aktualny stan:** lokalny dispatcher, SQLite, GitHub i rozszerzenie Chrome działają w zweryfikowanym zakresie testowym. Zainstalowane rozszerzenie dostarczyło pojedynczą wiadomość wielowierszową do ukrytej karty localhost bez aktywowania jej. Tryb produkcyjny nie został uruchomiony; szczegóły i ograniczenia w MVP-CHECKPOINT.md.
+**Aktualny stan:** integracja offline i ręczna referencja REF03 zaakceptowane scoped. Realna automatyczna gotowość i dostarczanie pozostają niezweryfikowane. Dalsze decyzje i dowody w PROGRESS.md; tryb produkcyjny nieuruchomiony.
