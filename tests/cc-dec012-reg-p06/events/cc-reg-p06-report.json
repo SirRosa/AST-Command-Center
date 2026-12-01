@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "project_id": "CC-DEC012-REGISTERED-P06",
+  "task_id": "P06",
+  "event_id": "cc-reg-p06-report",
+  "correlation_id": "cc-reg-p06-report-turn",
+  "sender": "CC-3",
+  "recipient": "CC-A3",
+  "type": "REPORT_READY",
+  "created_at": "2026-12-01T16:57:53.094Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "b25e1f27978b988540b1293b11d07bff680e67c7",
+    "path": "tests/cc-dec012-reg-p06/report.md"
+  },
+  "release_turn": true,
+  "release_correlation_id": "cc-reg-p06-continue-turn",
+  "requires_user": true
+}
