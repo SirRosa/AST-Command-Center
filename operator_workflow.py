@@ -152,6 +152,50 @@ def verify_dacl(path, allowed):
             free(descriptor)
 
 
+def protect_new_directory(path, principals):
+    """Replace the entire DACL of a newly created, empty directory.
+    Removing inherited ACEs alone can leave unrelated explicit ACEs.
+    Never use this on an existing operator or session directory.
+    """
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    require(not any(path.iterdir()))
+    ptr = ct.c_void_p
+    ptr_out = ct.POINTER(ptr)
+    adv = ct.WinDLL("advapi32", use_last_error=True)
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    convert = adv.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [wt.LPCWSTR, wt.DWORD, ptr_out, ct.POINTER(wt.DWORD)]
+    convert.restype = wt.BOOL
+    get_dacl = adv.GetSecurityDescriptorDacl
+    get_dacl.argtypes = [ptr, ct.POINTER(wt.BOOL), ptr_out, ct.POINTER(wt.BOOL)]
+    get_dacl.restype = wt.BOOL
+    apply = adv.SetNamedSecurityInfoW
+    apply.argtypes = [wt.LPWSTR, wt.DWORD, wt.DWORD, ptr, ptr, ptr, ptr]
+    apply.restype = wt.DWORD
+    free = kernel.LocalFree
+    free.argtypes = [ptr]
+    free.restype = ptr
+
+    # Protected DACL with exact two inheritable full-access allow entries.
+    # SID strings come only from the current Windows identity and SYSTEM.
+    sddl = "D:P" + "".join("(A;OICI;FA;;;" + sid + ")" for sid in principals)
+    descriptor, dacl = ptr(), ptr()
+    size = wt.DWORD()
+    present, defaulted = wt.BOOL(), wt.BOOL()
+    try:
+        require(bool(convert(sddl, 1, ct.byref(descriptor), ct.byref(size))))
+        require(bool(get_dacl(descriptor, ct.byref(present), ct.byref(dacl), ct.byref(defaulted)))
+                and present.value and dacl.value)
+        # SE_FILE_OBJECT; DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION.
+        status = apply(str(path.absolute()), 1, 0x80000004, None, None, dacl, None)
+        if status != 0:
+            raise ValueError("ACL creation failed (Windows code %d)" % status)
+    finally:
+        if descriptor.value:
+            free(descriptor)
+
+
 def windows_acl(paths, *, create=False):
     """Protect one newly-created session directory; verify native DACLs.
     No token or route in a process argument or returned diagnostic.
@@ -163,15 +207,7 @@ def windows_acl(paths, *, create=False):
     principals = list(dict.fromkeys([sid, "S-1-5-18"]))
     if create:
         require(len(paths) == 1 and paths[0].is_dir())
-        p = subprocess.run(["icacls.exe", str(paths[0]), "/grant:r",
-                            *["*" + s + ":(OI)(CI)F" for s in principals]],
-                           capture_output=True, timeout=30)
-        if p.returncode != 0:
-            raise ValueError("ACL creation failed (GRANT)")
-        p = subprocess.run(["icacls.exe", str(paths[0]), "/inheritance:r"],
-                           capture_output=True, timeout=30)
-        if p.returncode != 0:
-            raise ValueError("ACL creation failed (PROTECT)")
+        protect_new_directory(paths[0], principals)
     for path in paths:
         verify_dacl(path, set(principals))
 
