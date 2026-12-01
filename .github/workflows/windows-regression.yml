@@ -1,9 +1,9 @@
 name: Windows Command Center regression
 on:
   push:
-    branches: [main, integration/cc-mvp, integration/cc-dec-004]
+    branches: [main, integration/cc-mvp, integration/cc-dec-004, integration/cc-dec-005]
   pull_request:
-    branches: [main, integration/cc-mvp, integration/cc-dec-004]
+    branches: [main, integration/cc-mvp, integration/cc-dec-004, integration/cc-dec-005]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,8 @@ jobs:
           if ($actual -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
       - name: Queue, panel, requests, monitor and recovery
         run: python -B -m unittest -v test_command_center test_turn_cycle test_recovery test_resources test_operator_panel test_cc_requests test_agent_monitor test_desktop_control test_agent_control
+      - name: Context telemetry and shared queue isolation
+        run: python -B -m unittest -v test_context_telemetry
       - name: Native Chrome operator forms
         run: python -B -m unittest -v test_operator_panel_chrome
       - name: Existing HTTP and service-worker fixtures
