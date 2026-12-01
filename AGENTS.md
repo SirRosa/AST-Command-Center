@@ -1,5 +1,9 @@
 # AGENTS.md — AST Command Center
 
+**Decyzja użytkownika — globalny limit równoległości (2026-12-01).** Maksymalnie 6 jednocześnie aktywnych tur zwykłego ChatGPT łącznie, nie na projekt: 1 Dyrygent, maks. 4 Wykonawców i 1 Tester. Jest to konserwatywny własny limit operacyjny, nie oficjalny ani potwierdzony bezpieczny limit OpenAI. Użytkownik zaobserwował tymczasowe ograniczenie/przeciążenie przy 9 ręcznie aktywowanych chatach; jego przyczyna nie została ustalona. Nadzorca pozostaje niezależny i poza automatycznym routingiem CC; nie tworzyć odrębnych aktywnych Nadzorców kontekstu w zespole. Gdy użytkownik pracuje ręcznie w innych chatach (także Nadzorcy), rezerwuje dla nich miejsce w tym samym budżecie 6, odpowiednio zmniejszając dostępne miejsca CC. Nie zakładać wiedzy o aktywności poza CC; przy nieznanym stanie pauza albo jawne rozliczenie przez operatora.
+
+Obowiązuje globalny strażnik przydziału i wysyłki opisany w README.md; Parallel First działa wyłącznie w tym budżecie. Kolejka zamiast przekraczania limitu, zero obchodzenia ograniczeń usługi. Kontynuować DEC-012 bez rozszerzania aktywnego zespołu; przed autonomicznym pilotażem wymagany odbiór strażnika. Nie deklarować jego wdrożenia bez dowodu.
+
 Obowiązuje wszystkich wykonawców i Dyrygenta. Przed pracą przeczytaj README.md, CONDUCTORS.md, HANDOFF.md, aktualny PROGRESS.md oraz dokumenty dotyczące zadania. Najnowsza jawna decyzja użytkownika ma pierwszeństwo. Zasady zaadaptowane z PWG v3; aktualizacja źródeł i zasad poniżej.
 
 ## Cel i ograniczenia

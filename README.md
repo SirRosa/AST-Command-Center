@@ -10,6 +10,10 @@ Jedna lokalna aplikacja koordynująca Dyrygentów i Wykonawców korzystających 
 
 **Doprecyzowanie użytkownika — 2026-12-01:** W dotychczasowej analizie nie wskazano konkretnego zakazu samego przekazywania krótkich wiadomości wejściowych w zwykłym interfejsie. Brak indywidualnej zgody OpenAI nie jest odrębnym blokerem projektu ani przesłanką do powtarzania audytów regulaminowych. Nie jest to gwarancja zgodności każdej implementacji. Obowiązują warunki usługi (https://openai.com/policies/eu-terms-of-use/), w szczególności zakaz automatycznego pozyskiwania danych/odpowiedzi, obchodzenia ograniczeń i zabezpieczeń oraz zakłócania usługi. Jeśli pojawi się konkretna sprzeczność z zasadami, zgłosić ją z podstawą. Aktualny bloker: techniczna niezawodność transportu i weryfikacja gotowości rozmowy. Nie uruchamiać starego live POC ani produkcji bez przewidzianego odbioru technicznego.
 
+**Decyzja użytkownika — globalny limit równoległości (2026-12-01).** Maksymalnie 6 jednocześnie aktywnych tur zwykłego ChatGPT łącznie, nie na projekt: 1 Dyrygent, maks. 4 Wykonawców i 1 Tester. Jest to konserwatywny własny limit operacyjny, nie oficjalny ani potwierdzony bezpieczny limit OpenAI. Użytkownik zaobserwował tymczasowe ograniczenie/przeciążenie przy 9 ręcznie aktywowanych chatach; jego przyczyna nie została ustalona. Nadzorca pozostaje niezależny i poza automatycznym routingiem CC; nie tworzyć odrębnych aktywnych Nadzorców kontekstu w zespole. Gdy użytkownik pracuje ręcznie w innych chatach (także Nadzorcy), rezerwuje dla nich miejsce w tym samym budżecie 6, odpowiednio zmniejszając dostępne miejsca CC. Nie zakładać wiedzy o aktywności poza CC; przy nieznanym stanie pauza albo jawne rozliczenie przez operatora.
+
+Wymaganie dla istniejącej kolejki/dispatchera: jeden globalny budżet rezerwacji i aktywnych tur, z limitami ról, współdzielony przez projekty, nowe zadania, raporty, resume i bootstrap/handoff. Maksimum 6, dopuszczalne ustawienie niższe; nie jest to cel nasycenia. Rezerwować atomowo przed wysłaniem, liczyć też wysyłki w toku i niepewne, zwalniać tylko po wiarygodnym zakończeniu tury lub rozliczeniu braku wysyłki. Sam commit, upływ czasu lub logiczne IDLE nie zwalnia miejsca. Nadmiar zadań czeka w trwałej kolejce; brak automatycznych prób po ograniczeniu usługi, brak tworzenia nowych kont/chatów lub zmiany klienta w celu obejścia limitu. Po sygnale przeciążenia/limitu wstrzymać nowe wysyłki, zachować kolejkę i wznowić dopiero po ustaniu ograniczenia i świadomej decyzji operatora. Nie przerywać trwających odpowiedzi tylko dla rotacji. Przed pilotażem autonomicznym sprawdzić w fixture: siódma rezerwacja odrzucona/oczekuje, limity ról, współbieżny claim i resume, inne projekty, restart, niepewna wysyłka, ręczna rezerwacja, pauza po ograniczeniu i bezpieczne zwolnienie. Nie testować limitu poprzez uruchamianie 7–9 rzeczywistych chatów. Nie zastępować obecnej kolejki ani nie przerywać bieżącego DEC-012; wdrożenie strażnika po odbiorze transportu, przed autonomicznym pilotażem.
+
 ## Środowisko
 
 - **Google Chrome** — docelowa główna przeglądarka użytkownika i pierwsze wspierane środowisko Command Center. Adapter zgodny z Chromium, bez wymogu wspierania innych przeglądarek w pierwszej wersji.
@@ -87,26 +91,24 @@ Kryteria przyszłego odbioru: kompletność i pochodzenie metryk w kontrolowanej
 
 Cel: jeden aktualizowany widok operacyjny pokazujący bieżącą obsadę i stan pracy agentów, umożliwiający użytkownikowi szybkie przejście do konkretnego chatu w celu sprawdzenia postępu, przyczyny błędu lub ręcznej interwencji.
 
-| Rola | Maksymalna równoczesna obsada |
+| Rola | Maksymalna równoczesna obsada zespołu |
 |---|---:|
-| Główny Nadzorca projektu | 1 |
-| Nadzorcy kontekstu | 2 |
-| Dyrygenci | 6 |
-| Wykonawcy (do 5 pod każdym Dyrygentem) | 30 |
-| Testerzy | 3 |
-| **Łącznie** | **42** |
+| Dyrygent | 1 |
+| Wykonawcy | 4 |
+| Tester | 1 |
+| **Łącznie** | **6** |
 
-- Układ referencyjny: Nadzorca projektu u góry, dwóch Nadzorców kontekstu poniżej, sześć grup Dyrygentów z przypisanymi Wykonawcami (dwa rzędy po trzy grupy), trzech Testerów u dołu. Wyświetlać faktycznie zarejestrowanych agentów i ich aktualne generacje; puste miejsca nie oznaczają działających agentów. Liczby opisują docelową pojemność widoku, a nie obowiązek równoczesnego uruchomienia 42 chatów lub utrzymywania 42 otwartych kart.
+- Układ docelowy: jeden Dyrygent, do czterech przypisanych Wykonawców, jeden Tester i licznik wspólnego budżetu aktywnych tur (np. 4/6), z widoczną kolejką oczekujących zadań i ręcznie zarezerwowanymi miejscami. Nadzorca nie uczestniczy w automatycznej komunikacji zespołu; ewentualny dostęp do jego rozmowy pozostaje ręczny. Rejestr może przechowywać nieaktywne rozmowy, projekty i wcześniejsze generacje, bez automatycznego uruchamiania. Otwarte karty nie są równoważne aktywnym turom.
 - Każdy agent: nazwa/rola, pasek szacowanego wykorzystania kontekstu (w praktyce empiryczne ryzyko przeciążenia zgodnie z pkt 1), niezależna lampka stanu pracy oraz klikalna ikona otwierająca przypisany chat. Pasek może przechodzić od zielonego przez żółty do czerwonego wraz ze wzrostem ryzyka; nie wolno przedstawiać go jako dokładnego procentu faktycznego okna kontekstowego. Brak wiarygodnych danych = UNKNOWN/CALIBRATING, nie 0%.
 - Lampka pracy: **zielona** — pracuje (WORKING); **żółta** — bezczynny/oczekuje (IDLE); **czerwona** — praca wstrzymana przez błąd (BLOCKED z potwierdzoną przyczyną). Kolory są niezależne od paska kontekstu. Pozostałe stany zachować z kontraktu stanów; niepewny lub nieaktualny stan oznaczyć jawnie jako nieznany, nie przypisywać mu fałszywie jednego z trzech kolorów.
-- Ikona obok każdego agenta (także Testerów i Nadzorców): pojedyncze kliknięcie użytkownika otwiera odpowiednią rozmowę aktualnej generacji lub przełącza na już otwartą kartę. Korzystać z lokalnego, zweryfikowanego mapowania project_id/agent_id/generacja → URL/ID chatu; przy braku mapowania nie otwierać domyślnej lub cudzej rozmowy. Nie wysyłać wiadomości, nie pobierać automatycznie treści rozmów i nie zapisywać prywatnych URL w repozytorium. Otwarcie służy ręcznej inspekcji przez użytkownika.
+- Ikona obok każdego członka zespołu (także Testera): pojedyncze kliknięcie użytkownika otwiera odpowiednią rozmowę aktualnej generacji lub przełącza na już otwartą kartę. Korzystać z lokalnego, zweryfikowanego mapowania project_id/agent_id/generacja → URL/ID chatu; przy braku mapowania nie otwierać domyślnej lub cudzej rozmowy. Nie wysyłać wiadomości, nie pobierać automatycznie treści rozmów i nie zapisywać prywatnych URL w repozytorium. Otwarcie służy ręcznej inspekcji przez użytkownika.
 - Wykorzystać autoryzowane zdarzenia, rejestr i telemetrię już przewidziane przez CC. Aktualizować stan przy zmianach danych, zachować rozróżnienie między stanem potwierdzonym, estymacją i brakiem danych. Nie zakłócać działających agentów ani pracy użytkownika.
 
-**Referencja użytkownika** (rozmieszczenie, paski kontekstu, lampki i ikony otwierania chatów; wygląd graficzny nie jest sztywną specyfikacją):
+**Historyczna referencja użytkownika** (wyłącznie paski kontekstu, lampki i ikony otwierania chatów; dawna liczba i hierarchia agentów są nieaktualne):
 
 ![Szkic docelowego panelu Command Center](references/command-center-dashboard.png)
 
-Kryterium odbioru bonusowego: widok obsługuje maksymalną obsadę 42 agentów w poprawnej hierarchii, rozróżnia niezależne stany pracy i ryzyko kontekstu, poprawnie aktualizuje generację po handoffie i otwiera właściwy chat na jawne kliknięcie użytkownika. Sprawdzić również niepełną obsadę, brak danych oraz nieznane mapowanie. Najpierw testy na fixture, potem kontrolowany odbiór rzeczywisty; nie zmieniać bieżących uprawnień, przydziałów ani warunków MVP.
+Kryterium odbioru bonusowego: widok obsługuje jeden zespół do 6 członków, pokazuje wykorzystanie globalnego budżetu i oczekujące zadania, rozróżnia niezależne stany pracy i ryzyko kontekstu, poprawnie aktualizuje generację po handoffie i otwiera właściwy chat na jawne kliknięcie użytkownika. Sprawdzić również niepełną obsadę, brak danych oraz nieznane mapowanie. Najpierw testy na fixture, potem kontrolowany odbiór rzeczywisty; nie zmieniać bieżących uprawnień, przydziałów ani warunków MVP.
 
 ## Niezbędne funkcje pierwszej wersji
 
@@ -154,7 +156,7 @@ Historyczny plan zbiorczy DEC-004; nie jest aktualnym przydziałem ani zmianą u
 | Chat lifecycle | PLAN: tworzenie, nazwy, bootstrap, lokalny rejestr/generacja, wymiana Wykonawców i Dyrygentów, przeniesienie własności i kolejki po zweryfikowanym handoffie. Fixture i ręcznie zatwierdzone kroki przed automatyzacją; pełny cykl zależny od potwierdzonego transportu. |
 | Zarządzanie kartami i zasobami | PLAN: rozróżniać pracujących, oczekujących, zakończonych i niepewnych; nie wymagać 50 stale otwartych kart. Bezpiecznie usypiać/zamykać wyłącznie zweryfikowane bezczynne karty zarządzane przez CC, nie usuwać rozmów; ponowne otwarcie sprawdza tożsamość/generację/gotowość, nie wysyła do niezweryfikowanej rozmowy. Nigdy nie zamykać aktywnych lub niepewnych i nie dotykać cudzych kart. Ograniczony pool po dowodzie transportu, rzeczywisty pomiar RAM/CPU i liczby kart, bez lokalnego LLM, bez arbitralnych progów blokujących pracę. |
 | Głos i współdzielone sloty | Istniejące mechanizmy scoped; pozostaje rzeczywisty odbiór głosu/odsłuchu i zgodności z protokołem pulpitu. Głos przy koniecznej interwencji, nie rutynowym przekazaniu raportu. Oddzielić slot fizycznego pulpitu od UE i logicznych blokad. |
-| Odbiór i wdrożenie | Windows/Chrome only; zweryfikowana instalacja/start/stop i rollback bez duplikowania procesów lub utraty kolejki. Izolowany nowy projekt testowy przed jakimkolwiek pilotażem. Multi-project routing i izolacja uprawnień, równoległa obsługa kilku Dyrygentów/Wykonawców bez kolizji. Następnie osobno autoryzowany ograniczony pilotaż PWG v3, dopiero po realnym odbiorze właściwych funkcji; bez modyfikowania działających agentów lub ich dokumentacji w obecnym zakresie. |
+| Odbiór i wdrożenie | Windows/Chrome only; zweryfikowana instalacja/start/stop i rollback bez duplikowania procesów lub utraty kolejki. Izolowany nowy projekt testowy przed jakimkolwiek pilotażem. Multi-project routing i izolacja uprawnień, obsługa zarejestrowanych projektów bez kolizji w jednym globalnym budżecie 6 tur i z jednym aktywnym Dyrygentem. Następnie osobno autoryzowany ograniczony pilotaż PWG v3, dopiero po realnym odbiorze właściwych funkcji; bez modyfikowania działających agentów lub ich dokumentacji w obecnym zakresie. |
 
 Wymagania docelowe pozostają w planie niezależnie od tego, które są potrzebne do pierwszego użytecznego MVP. Nie mnożyć etapów, nie przebudowywać działającego rdzenia i nie blokować użytecznego odbioru przez funkcje dodatkowe. Jeśli niezależna diagnostyka nie daje pozytywnego dowodu gotowości, raportować faktyczny bloker oraz zachować ręczny fallback; żadna deklaracja autonomii na podstawie fixture. Aktualne przydziały i dowody znajdują się w PROGRESS.md.
 
