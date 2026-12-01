@@ -1,3 +1,9 @@
+# HANDOFF — aktualizacja DEC-011B
+
+Dyrygent CC-2 pozostaje właścicielem. Najnowsza decyzja użytkownika: autonomiczne izolowane testy bez powtarzanych zgód organizacyjnych. Obowiązują DEC-011B w tasks/CC-DEC-011.md, sekcja Autonomia wykonawcza w AGENTS.md i §7 CONDUCTORS.md. A3=S, C2=R, D2 niezależny odbiór. A3 i C2 samodzielnie realizują T01 w obu kierunkach w bezpiecznym zakresie, jeśli dokładne cele, stan rozmów i rzeczywisty dostęp są potwierdzone. D2 sprawdza dowody po próbie. Wymagania rzeczywistej autoryzacji narzędzi, ochrony współdzielonych zasobów, zakazu fizycznego inputu, prywatnych API, odczytu odpowiedzi/historii i obchodzenia zabezpieczeń pozostają. Brak ręcznego relay. Transport NOT_RUN; MANUAL_ONLY; nie rozwijać funkcji pobocznych. Poprzednie wpisy poniżej są historyczne w zakresie zastąpionych wymogów organizacyjnych.
+
+---
+
 # HANDOFF — Dyrygent CC-2 — DEC-011 TRANSPORT_FIRST
 
 CC-2 remains conductor. User requested replacement of all three executors and prioritization of real chat-to-chat transport before any more infrastructure. A2/C/D RETIRED; verified delivery pins and scope in tasks/CC-DEC-011.md and PROGRESS.md. D integration merged PR #22 (332/332); A2 cutover and C operator workflow accepted offline but integration deferred. Successors CC-A3 (transport PoC), CC-C2 (minimal independent receiver proof), CC-D2 (verification), separate branches from eb30fd99bf0ac528292a07af90a26b996e0e4e3f. Do not restart accepted work. No automated readiness claim, no production deployment, no legacy live, no automated reply/history extraction or private endpoints. A3 actual one-shot UI action requires separate explicit target/slot authorization; C2/D2 local slots denied. Prior P01 manual success is not automated transport. Freeze other work until actual one-way proof/roundtrip or concrete blocker. Context risk reviewed after each delivery, no fictional usage measurement. Older handoffs below are historical.
