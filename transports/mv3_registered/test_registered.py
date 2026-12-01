@@ -87,6 +87,22 @@ class Test(unittest.TestCase):
             self.assertEqual(s.diagnostics()["stage"],"BINDING_OBSERVED")
             self.assertEqual(s.diagnostics()["polls"],1)
             self.assertEqual(s.wait_for_binding(1).binding,B)
+    def test_diagnostic_only_never_takes_or_authorizes(self):
+        with RegisteredSession(self.install,self.db,P,"R",timeout=8,diagnostic_only=True) as s:
+            self.assertEqual(self.post("/target",{}),(200,{"route":ROUTE,"mode":"draft_structure"}))
+            self.assertEqual(self.post("/poll",{"binding":B,"route":ROUTE})[0],400)
+            with self.assertRaises(RuntimeError):s.invoke(self.command(B,"never"),lambda:True)
+            with self.assertRaises(RuntimeError):s.wait_for_binding(1)
+            shape={"status":"STRUCTURE_ONLY","nodes":[{"tag":"BR","parent":"P","depth":2,"flags":["TRAILING_BREAK","EMPTY_TEXT","LEAF"]}],"truncated":False}
+            bad={**shape,"nodes":[{**shape["nodes"][0],"flags":["private arbitrary string"]}]}
+            self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":bad})[0],400)
+            self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":shape},"bad")[0],403)
+            self.assertEqual(self.post("/inspect",{"route":ROUTE+"x","binding":B,"inspection":shape})[0],400)
+            self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":shape}),(200,{"accepted":True}))
+            self.assertEqual(s.wait_for_inspection(),shape)
+            self.assertEqual(self.post("/inspect",{"route":ROUTE,"binding":B,"inspection":shape})[0],400)
+            self.assertFalse(s.taken);self.assertFalse(s.authorize_called)
+            self.assertIsNone(s.command)
     def test_ambiguous_binding_fails_closed(self):
         with RegisteredSession(self.install,self.db,P,"R",timeout=8) as s:
             self.post("/poll",{"binding":B,"route":ROUTE})

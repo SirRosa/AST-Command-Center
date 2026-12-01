@@ -50,13 +50,31 @@ def _safe_result(v):
                  v["reason"]=="SEND_CLICK_RETURNED" and all(v[k] is True for k in ("compositionAttempted","sendInvoked","background")))
             and (v["status"]!="NOT_SENT" or v["compositionAttempted"] is False and v["sendInvoked"] is False))
 
+# Fixed structural vocabulary only. Never accept a raw class, attribute,
+# URL, draft content, HTML, or unknown string from the browser.
+_INSPECT_TAGS={"P","DIV","SPAN","A","BR","B","STRONG","EM","I","CODE","PRE","UL","OL","LI","IMG","VIDEO","IFRAME","OTHER"}
+_INSPECT_FLAGS={"HIDDEN_ATTR","NONEDITABLE_ATTR","ARIA_HIDDEN","INERT","DISPLAY_NONE","VISIBILITY_HIDDEN","OPACITY_ZERO","TRAILING_BREAK","PM_SEPARATOR","EMPTY_TEXT","LEAF","LAST_CHILD"}
+def _safe_inspection(v):
+    if (type(v) is not dict or set(v)!={"status","nodes","truncated"} or v["status"] not in ("STRUCTURE_ONLY","COMPOSER_UNAVAILABLE","PRECONDITION_FAILED")
+        or type(v["truncated"]) is not bool or type(v["nodes"]) is not list or len(v["nodes"])>64):return False
+    if v["status"]!="STRUCTURE_ONLY" and (v["nodes"] or v["truncated"]):return False
+    for n in v["nodes"]:
+        if (type(n) is not dict or set(n)!={"tag","parent","flags","depth"}
+            or not isinstance(n["tag"],str) or n["tag"] not in _INSPECT_TAGS
+            or not isinstance(n["parent"],str) or n["parent"] not in _INSPECT_TAGS|{"ROOT"}
+            or type(n["depth"]) is not int or not 1<=n["depth"]<=12
+            or type(n["flags"]) is not list or len(n["flags"])>len(_INSPECT_FLAGS)
+            or not all(isinstance(x,str) and x in _INSPECT_FLAGS for x in n["flags"])
+            or len(set(n["flags"]))!=len(n["flags"])):return False
+    return True
+
 class RegisteredSession:
     """One explicit, isolated broker. Open, wait for binding, invoke once, close.
 
     The browser grant alone is not READY. The caller retains Queue ownership and
     supplies its exact Command and authorize() callback. No auto-dispatch.
     """
-    def __init__(self, installation, registry, project, recipient, *, timeout=95):
+    def __init__(self, installation, registry, project, recipient, *, timeout=95, diagnostic_only=False):
         if not (type(timeout) in (int,float) and 1<=timeout<=95):
             raise ValueError("INVALID_TIMEOUT")
         self.registry=Path(registry).resolve(strict=True)
@@ -69,6 +87,9 @@ class RegisteredSession:
         self._token=cfg["token"];self.endpoint=cfg["endpoint"]
         self.cv=threading.Condition()
         self.timeout=timeout;self.binding=None;self.collision=False;self.used=False
+        if type(diagnostic_only) is not bool:raise ValueError("INVALID_DIAGNOSTIC_MODE")
+        self.diagnostic_only=diagnostic_only;self.inspection=None
+        self.inspection_deadline=time.monotonic()+timeout
         self.command=None;self.authorize=None;self.deadline=0
         self.taken=False;self.authorize_called=False;self.allowed=False;self.result=None;self.closed=False
         self._contacts=0;self._polls=0;self._observation="NO_BROKER_CONTACT";self._stage="WAIT_BINDING"
@@ -107,10 +128,20 @@ class RegisteredSession:
                 if d!={}:raise ValueError()
                 self._contacts+=1
                 if self._observation=="NO_BROKER_CONTACT":self._observation="CONTACT_WITHOUT_BINDING"
+                if self.diagnostic_only:
+                    return {"route":self.route if self.inspection is None and now<self.inspection_deadline and self._route_ok() else None,"mode":"draft_structure"}
                 return {"route":self.route if not self.collision and not self.taken and self._route_ok() else None}
             if path=="/observe":
                 if set(d)!={"route","reason"} or d["route"]!=self.route or not isinstance(d["reason"],str) or d["reason"] not in OBSERVATIONS:raise ValueError()
                 self._observation=d["reason"]
+                return {"accepted":True}
+            if self.diagnostic_only:
+                if (path!="/inspect" or self.inspection is not None or now>=self.inspection_deadline or not self._route_ok()
+                    or set(d)!={"route","binding","inspection"} or d["route"]!=self.route
+                    or not isinstance(d["binding"],str) or not BINDING.fullmatch(d["binding"])
+                    or not _safe_inspection(d["inspection"])):raise ValueError()
+                self.inspection=d["inspection"];self._stage="DRAFT_STRUCTURE_OBSERVED"
+                self.cv.notify_all()
                 return {"accepted":True}
             if path=="/poll":
                 if set(d)!={"binding","route"} or not isinstance(d["binding"],str) or not BINDING.fullmatch(d["binding"]) or d["route"]!=self.route or not self._route_ok():raise ValueError()
@@ -151,7 +182,15 @@ class RegisteredSession:
                     "result_received":self.result is not None,
                     "transport_result":dict(self.result) if self.result is not None else None}
 
+    def wait_for_inspection(self):
+        if not self.diagnostic_only:raise RuntimeError("NOT_DIAGNOSTIC_MODE")
+        with self.cv:
+            while self.inspection is None and not self.closed and time.monotonic()<self.inspection_deadline:
+                self.cv.wait(max(0,self.inspection_deadline-time.monotonic()))
+            return self.inspection
+
     def wait_for_binding(self, timeout=60):
+        if self.diagnostic_only:raise RuntimeError("DIAGNOSTIC_ONLY")
         if not 0<timeout<=95:raise ValueError("INVALID_BINDING_TIMEOUT")
         end=time.monotonic()+timeout
         with self.cv:
@@ -163,6 +202,7 @@ class RegisteredSession:
     def invoke(self, cmd, authorize):
         """Compatible with CC-C2 MV3CCBridge.invoke(Command, authorize)."""
         with self.cv:
+            if self.diagnostic_only:raise RuntimeError("DIAGNOSTIC_ONLY")
             if self.used or self.closed:raise RuntimeError("SESSION_CONSUMED")
             self.used=True
             if (self.binding is None or self.collision or self.binding.expires_at<=time.monotonic() or not self._route_ok()

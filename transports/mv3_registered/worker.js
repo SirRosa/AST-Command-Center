@@ -87,8 +87,8 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
   await chrome.storage.session.set({grants:gs});
   if(!gs.length){await chrome.alarms.clear(ALARM);return;}
   // One authenticated localhost query; do not touch any chat when broker absent.
-  let target;
-  try{target=(await rpc("/target",{})).route;}catch(_){return;}
+  let target,diagnostic=false;
+  try{const offer=await rpc("/target",{});target=offer.route;diagnostic=offer.mode==="draft_structure";}catch(_){return;}
   if(typeof target!=="string"||!ROUTE.test(target))return;
   const selected=selectedGrant(gs,target);
   if(!selected){await observe(target,"NO_GRANTED_TARGET");return;}
@@ -101,6 +101,17 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
     if(!tabMatches(t,g)){await revoke("Target changed or permission lost");await observe(target,"TARGET_UNAVAILABLE");continue;}
     if(t.active&&(await chrome.windows.get(t.windowId)).focused){await observe(target,"TARGET_FOREGROUND");continue;}
    }catch(_){await revoke("Target unavailable");await observe(target,"TARGET_UNAVAILABLE");continue;}
+   if(diagnostic){
+    // Separate no-effect path: an existing draft is the subject of inspection,
+    // not authorization to modify or send it. Never poll, claim or authorize.
+    try{
+     const p=await inject(g,"inspect","",Date.now()+10000);
+     const ack=await rpc("/inspect",{route:target,binding:g.binding,inspection:p.result});
+     if(ack.accepted!==true)throw Error("INSPECT_REJECTED");
+     await badge(g.tabId,"DIAG","Draft structure observed only; no action");
+    }catch(_){await badge(g.tabId,"ERR","DRAFT_STRUCTURE_INSPECTION_FAILED");}
+    continue;
+   }
    try{const p=await inject(g,"background");if(p.result?.status!=="ARMABLE"){await badge(g.tabId,"WAIT",p.result?.reason||"Preflight unavailable");await observe(target,"PREFLIGHT_BLOCKED");continue;}}
    catch(_){await revoke("Document changed or injection unavailable");await observe(target,"DOCUMENT_CHANGED");continue;}
    let a;
@@ -253,6 +264,40 @@ async function operate(url,phase,prompt,deadline){
   try{return logicalDraftText(e)===prompt?null:"DRAFT_TEXT_MISMATCH";}
   catch(error){const reason=error?.message;return typeof reason==="string"&&/^DRAFT_MARKUP_UNSUPPORTED_[A-Z_]{1,40}$/.test(reason)?reason:"DRAFT_MARKUP_UNSUPPORTED";}
  };
+ // Only tag categories and fixed boolean markers. No raw text, CSS,
+ // links, class names, attributes, outerHTML, or other chat output.
+ function inspectDraft(){
+  const blank=status=>({status,nodes:[],truncated:false});
+  if(stateProblem())return blank("PRECONDITION_FAILED");
+  const c=find();if(!c)return blank("COMPOSER_UNAVAILABLE");
+  const tags=new Set(["P","DIV","SPAN","A","BR","B","STRONG","EM","I","CODE","PRE","UL","OL","LI","IMG","VIDEO","IFRAME"]);
+  const tag=n=>tags.has(n.tagName)?n.tagName:"OTHER";
+  const nodes=[];let truncated=false;
+  function walk(parent,depth){
+   for(const n of parent.children){
+    if(nodes.length>=64||depth>12){truncated=true;return;}
+    const style=getComputedStyle(n),flags=[];
+    if(n.hidden)flags.push("HIDDEN_ATTR");
+    if(n.getAttribute("contenteditable")==="false")flags.push("NONEDITABLE_ATTR");
+    if(n.getAttribute("aria-hidden")==="true")flags.push("ARIA_HIDDEN");
+    if(n.hasAttribute("inert"))flags.push("INERT");
+    if(style.display==="none")flags.push("DISPLAY_NONE");
+    if(style.visibility!=="visible")flags.push("VISIBILITY_HIDDEN");
+    if(style.opacity==="0")flags.push("OPACITY_ZERO");
+    if(n.tagName==="BR"&&n.classList.contains("ProseMirror-trailingBreak"))flags.push("TRAILING_BREAK");
+    if(n.tagName==="IMG"&&n.classList.contains("ProseMirror-separator"))flags.push("PM_SEPARATOR");
+    if(n.textContent==="")flags.push("EMPTY_TEXT");
+    if(n.childNodes.length===0)flags.push("LEAF");
+    if(n===parent.lastElementChild)flags.push("LAST_CHILD");
+    nodes.push({tag:tag(n),parent:parent===c.e?"ROOT":tag(parent),flags,depth});
+    walk(n,depth+1);
+   }
+  }
+  walk(c.e,1);
+  if(stateProblem())return blank("PRECONDITION_FAILED");
+  return {status:"STRUCTURE_ONLY",nodes,truncated};
+ }
+ if(phase==="inspect")return inspectDraft();
  if(phase==="deliver"){
   document.addEventListener("visibilitychange",watchForeground);
   window.addEventListener("focus",watchForeground);

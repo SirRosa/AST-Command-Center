@@ -20,6 +20,9 @@ function harness(opts={}){
   scripting:{async executeScript({target,args}){
    assert.equal(target.tabId,1);assert.deepEqual(Array.from(target.documentIds),[grant.doc]);
    assert.equal(args[0],route);trace.push("inject:"+args[1]);
+   if(args[1]==="inspect"){
+    assert.equal(args[2],"");return [{frameId:0,documentId:grant.doc,result:{status:"STRUCTURE_ONLY",nodes:[],truncated:false}}];
+   }
    if(args[1]==="deliver"){
     assert.equal(args[2],prompt);if(opts.injectError)throw Error("fixture injection failed");sent.push(args[2]);
     return [{frameId:0,documentId:grant.doc,result:{status:"INPUT_ACTION_CONFIRMED",reason:"SEND_CLICK_RETURNED",compositionAttempted:true,sendInvoked:true,background:true}}];
@@ -33,7 +36,8 @@ function harness(opts={}){
   assert.ok(url.startsWith(endpoint));const p=url.slice(endpoint.length),body=JSON.parse(init.body);trace.push("rpc:"+p);
   if(opts.offline)throw Error("fixture broker absent");
   let reply;
-  if(p==="/target")reply={route:opts.target??route};
+  if(p==="/target")reply={route:opts.target??route,...(opts.inspect?{mode:"draft_structure"}:{})};
+  else if(p==="/inspect"){assert.equal(body.route,route);assert.equal(body.binding,grant.binding);opts.inspection=body.inspection;reply={accepted:true}}
   else if(p==="/observe"){observed.push(body.reason);reply={accepted:true}}
   else if(p==="/poll"){assert.equal(body.binding,grant.binding);reply={request}}
   else if(p==="/authorize"){assert.equal(body.request_id,request.request_id);reply={allowed:!opts.deny}}
@@ -63,5 +67,7 @@ function harness(opts={}){
  h=harness({foreground:true});await h.tick();assert.ok(h.observed.includes("TARGET_FOREGROUND"));assert.ok(!h.trace.some(x=>x.startsWith("inject:")));
  h=harness({blocked:true});await h.tick();assert.ok(h.observed.includes("PREFLIGHT_BLOCKED"));assert.ok(!h.trace.includes("rpc:/poll"));
  h=harness({offline:true});await h.tick();assert.deepEqual(h.trace,["rpc:/target"]);assert.equal(h.sent.length,0);
+ h=harness({inspect:true,blocked:true});await h.tick();assert.equal(h.sent.length,0);assert.equal(h.opts.inspection.status,"STRUCTURE_ONLY");assert.ok(!h.trace.includes("rpc:/poll")&&!h.trace.includes("rpc:/authorize")&&!h.trace.includes("inject:deliver"));
+ console.log("WORKER_DIAGNOSTIC_ONLY_NO_TAKE_OR_SEND_PASS");
  console.log("WORKER_TARGET_ONLY_AND_ADVISORY_NO_TAKE_DIAGNOSTICS_PASS");
 })().catch(err=>{console.error(err);process.exitCode=1});
