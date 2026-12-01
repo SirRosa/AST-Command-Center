@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>CC-A2 Readiness Reference</title>
+<link rel="stylesheet" href="popup.css"></head><body>
+<h1>CC-A2 — sonda tylko do odczytu</h1>
+<p>Wyłącznie oddzielny profil testowy, jedna nowa rozmowa. Nie uruchamiaj na PWG ani w profilu głównym.</p>
+<label><input type="checkbox" id="consent"> To wydzielona rozmowa testowa. Zgadzam się na 60 s pomiaru kontrolek.</label>
+<button id="start" disabled>Rozpocznij pomiar</button>
+<button id="stop" disabled>Zakończ pomiar</button>
+<p id="status" role="status">Brak pomiaru</p>
+<button id="copy" disabled>Kopiuj raport</button>
+<textarea id="report" readonly rows="9" aria-label="Raport bez adresów i treści"></textarea>
+<script src="popup.js"></script>
+</body></html>

@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "CC-A2 Readiness Reference",
+  "version": "0.1.1",
+  "description": "Jednorazowy odczyt stanu kontrolek jednej jawnie wybranej rozmowy testowej. Bez wysyłania.",
+  "minimum_chrome_version": "106",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "CC-A2: sonda gotowości",
+    "default_popup": "popup.html"
+  }
+}
