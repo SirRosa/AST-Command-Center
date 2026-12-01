@@ -38,10 +38,11 @@ async function execute(r) {
     if (a.action === "deliver") {
       // The adapter compares opaque generations. Bind the generation to the
       // exact browser document too, so reload or tab replacement cannot alias it.
-      const m = /^([a-f0-9-]{36}):(.+)$/.exec(a.instance);
-      if (!m) return reject(a);
-      injection = {tabId:t.id,documentIds:[m[1]]};
-      args.instance=m[2];
+      const boundary = a.instance.indexOf(":");
+      if (boundary < 1 || boundary > 128 || boundary === a.instance.length-1) return reject(a);
+      const documentId = a.instance.slice(0,boundary);
+      injection = {tabId:t.id,documentIds:[documentId]};
+      args.instance=a.instance.slice(boundary+1);
     }
     invoked = true;
     const replies=await chrome.scripting.executeScript({
