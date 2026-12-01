@@ -216,7 +216,10 @@ def make_server(operator, port=PORT):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "no-referrer")
+            # Chrome uses this policy for the Origin of native form POSTs.
+            # Keep same-origin requests usable without disclosing referrers
+            # to external conversation links or weakening Origin/CSRF checks.
+            self.send_header("Referrer-Policy", "same-origin")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("Content-Length", str(len(raw)))
@@ -227,6 +230,17 @@ def make_server(operator, port=PORT):
         def do_GET(self):
             if not self.host_ok(): return self.respond(403, "Forbidden")
             if self.path == "/": return self.respond(200, operator.render())
+            # Only the observed link decoration is accepted, only on GET /.
+            # Render the same panel without reflecting or interpreting the value.
+            if self.path.startswith("/?") and len(self.path) <= 1024:
+                try:
+                    query = parse_qs(self.path[2:], keep_blank_values=True,
+                                     strict_parsing=True, max_num_fields=1)
+                except ValueError:
+                    query = {}
+                if (set(query) == {"utm_source"} and len(query["utm_source"]) == 1
+                        and 0 < len(query["utm_source"][0]) <= 256):
+                    return self.respond(200, operator.render())
             if self.path == "/copy.js": return self.respond(200, COPY_JS, "text/javascript; charset=utf-8")
             return self.respond(404, "Not found")
         def do_POST(self):
