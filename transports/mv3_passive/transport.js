@@ -37,9 +37,13 @@ async function boundedTransport(snapshot,allowlist,origin){
  // non-active status and identical window on every effect boundary.
  async function check(){
   if(!await chrome.permissions.contains(origin))throw Error("PERMISSION_LOST");
-  const tabs=await chrome.tabs.query({url:[offer.route]});
-  const exact=tabs.filter(t=>t.url===offer.route);
-  if(exact.length!==1||exact[0].id!==tabId||exact[0].windowId!==windowId||exact[0].active!==false||exact[0].discarded||exact[0].pendingUrl||exact[0].status!=="complete")throw Error("TARGET_CHANGED");
+  const tabs=await chrome.tabs.query({url:allowlist.map(x=>x.route)});
+  for(const a of allowlist){
+   const exact=tabs.filter(t=>t.url===a.route);
+   const prior=snapshot.agents.find(x=>x.id===a.id);
+   if(exact.length!==1||exact[0].id!==prior?.tabIds[0]||exact[0].windowId!==windowId||exact[0].discarded||exact[0].pendingUrl||exact[0].status!=="complete")throw Error("TARGET_CHANGED");
+   if(a.id===offer.recipient&&(exact[0].id!==tabId||exact[0].active!==false))throw Error("TARGET_FOREGROUND");
+  }
  }
  let doc;
  async function inject(phase,prompt="",deadline=Date.now()+10000){
@@ -117,8 +121,9 @@ async function operate(url,phase,prompt,deadline){
   if(document.readyState!=="complete")return "DOCUMENT_NOT_COMPLETE";
   if(phase==="bind")return null;
   // Do not manipulate a page showing a visible error/alert or a known
-  // temporary-access dialog. Only existence of these UI controls is read.
-  if(named('[role="alert"],[aria-live="assertive"],[role="alertdialog"]').length)return "SERVICE_OR_UI_ALERT_PRESENT";
+  // temporary-access dialog. Read only whether the alert region is occupied;
+  // never retrieve, persist, or return the contents of an alert.
+  if(named('[role="alertdialog"]').length||named('[role="alert"],[aria-live="assertive"]').some(e=>String(e.textContent||"").trim().length>0))return "SERVICE_OR_UI_ALERT_PRESENT";
   if(named(stop).length)return "STOP_CONTROL_PRESENT";
   if(phase!=="arm"&&(!bg()||foregroundSeen))return "FOREGROUND_OBSERVED";
   return null;

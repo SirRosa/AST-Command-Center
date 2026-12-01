@@ -90,10 +90,13 @@ class MV3CCBridge:
     invoking its bounded command. Returned evidence is synchronous and scoped
     to that command. No arbitrary browser JS or raw response data is accepted.
     """
-    def __init__(self, queue: Queue, invoke=None, *, fixture_only=False, clock=time.monotonic):
+    def __init__(self, queue: Queue, invoke=None, *, fixture_only=False, clock=time.monotonic, delivery_cap=1):
         self.queue = queue
         self.invoke = invoke
         self.fixture_only = fixture_only is True
+        if type(delivery_cap) is not int or not 1 <= delivery_cap <= 3:
+            raise ValueError("invalid bounded test delivery cap")
+        self.delivery_cap = delivery_cap
         self.clock = clock
         self._used = False
         self._lock = threading.Lock()
@@ -179,7 +182,7 @@ class MV3CCBridge:
             return Attempt("NOT_ELIGIBLE")
         try:
             claim = self.queue.claim(fixture=False, available={arm.target.url},
-                                     event_id=arm.event_id, max_deliveries=1)
+                                     event_id=arm.event_id, max_deliveries=self.delivery_cap)
         except Exception:
             return Attempt("RECONCILE_REQUIRED")
         if claim is None:
