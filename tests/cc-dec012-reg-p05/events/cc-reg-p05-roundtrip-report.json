@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "project_id": "CC-DEC012-REGISTERED-P05",
+  "event_id": "cc-reg-p05-roundtrip-report",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "type": "REPORT_READY",
+  "task_id": "P05",
+  "correlation_id": "cc-reg-p05-roundtrip-report-turn",
+  "created_at": "2026-12-01T17:02:28.338Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "c62c65863961b8b9e85bdef7997ce88ba6ebcfd0",
+    "path": "tests/cc-dec012-reg-p05/rs/report.md"
+  },
+  "release_turn": true,
+  "release_correlation_id": "cc-reg-p05-reply-turn",
+  "requires_user": false
+}
