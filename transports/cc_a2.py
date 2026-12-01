@@ -1,5 +1,7 @@
 """CC-A2 isolated localhost transport candidate. No live ChatGPT implementation."""
 from dataclasses import dataclass, field
+import hmac
+import json
 import math
 import re
 import threading
@@ -28,7 +30,8 @@ _SCRIPT = r"""
         !root.dataset.ccInstance || !/^[0-9]+$/.test(root.dataset.ccRevision))
       return unknown("IDENTITY_UNKNOWN");
     if (root.dataset.ccLimit !== "clear") return unknown("SERVICE_UNKNOWN");
-    if (root.dataset.ccState === "busy") return {state:"BUSY",reason:"BUSY"};
+    if (root.dataset.ccState === "busy" || [...document.querySelectorAll("[data-cc-busy]")].some(visible))
+      return {state:"BUSY",reason:"BUSY"};
     if (root.dataset.ccState !== "ready") return unknown("READINESS_UNKNOWN");
     const editor = single("[data-cc-editor]");
     const send = single("[data-cc-send]");
@@ -44,6 +47,9 @@ _SCRIPT = r"""
   const before = inspect();
   if (before.state !== "READY" || before.instance !== a.instance || before.revision !== a.revision)
     return {outcome:"NOT_SENT",reason:"STATE_CHANGED"};
+  const prior = single("[data-cc-fixture]");
+  if (prior.dataset.ccReceipt === a.event)
+    return {outcome:"UNCERTAIN",reason:"RECEIPT_ALREADY_PRESENT"};
   const editor = single("[data-cc-editor]");
   const send = single("[data-cc-send]");
   // No focus(), selection, clipboard, keyboard, navigation or tab activation.
@@ -56,7 +62,8 @@ _SCRIPT = r"""
         document.hasFocus() || !root || root.dataset.ccInstance !== a.instance ||
         root.dataset.ccProject !== a.project || root.dataset.ccAgent !== a.agent ||
         root.dataset.ccRevision !== a.revision || root.dataset.ccState !== "ready" ||
-        root.dataset.ccLimit !== "clear" || single("[data-cc-editor]") !== editor ||
+        root.dataset.ccLimit !== "clear" || [...document.querySelectorAll("[data-cc-busy]")].some(visible) ||
+        single("[data-cc-editor]") !== editor || !enabled(editor) || editor.readOnly ||
         editor.value !== a.prompt || single("[data-cc-send]") !== send || !enabled(send))
       return {outcome:"UNCERTAIN",reason:"STATE_CHANGED"};
     send.click();
@@ -83,6 +90,8 @@ class Target:
     url: str = field(repr=False)
 
     def valid(self):
+        if not all(isinstance(v, str) for v in (self.url, self.project, self.agent)):
+            return False
         match = _FIXTURE.fullmatch(self.url)
         return bool(match and int(match.group(1)) <= 65535 and
                     _ID.fullmatch(self.project) and _ID.fullmatch(self.agent))
@@ -193,6 +202,7 @@ class FixtureAdapter:
                 pair = (raw["outcome"], raw["reason"])
                 if pair in {("SENT", "FIXTURE_RECEIPT"), ("NOT_SENT", "STATE_CHANGED"),
                             ("UNCERTAIN", "STATE_CHANGED"), ("UNCERTAIN", "RECEIPT_MISSING"),
+                            ("UNCERTAIN", "RECEIPT_ALREADY_PRESENT"),
                             ("UNCERTAIN", "TRANSPORT_ERROR")}:
                     if pair[0] == "NOT_SENT":
                         self._last_attempt = None
@@ -200,3 +210,36 @@ class FixtureAdapter:
             except Exception:
                 pass
             return Delivery("UNCERTAIN", "POST_INVOCATION_ERROR")
+
+def authorize_claim(queue, job, target: Target) -> bool:
+    """Optional exact pre-send guard against the current Queue, without a second queue.
+    No mutation. The monitor still owns claim, cap, finish and restart reconciliation.
+    A pause racing after this check cannot be made atomic with a browser call.
+    """
+    from command_center import prompt
+    if not target.valid():
+        return False
+    try:
+        with queue.db() as db:
+            if db.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0] != "0":
+                return False
+            if db.execute("SELECT 1 FROM project_pauses WHERE project=?", (target.project,)).fetchone():
+                return False
+            row = db.execute("SELECT * FROM events WHERE id=?", (job["event_id"],)).fetchone()
+            if (not row or row["project"] != target.project or row["recipient"] != target.agent or
+                row["state"] != "DISPATCHING" or not row["lease"] or
+                not hmac.compare_digest(row["lease"], job["lease"]) or
+                row["claim_seq"] is None):
+                return False
+            event = json.loads(row["body"])
+            if event["project_id"] != target.project or event["recipient"] != target.agent:
+                return False
+            agent = db.execute("SELECT * FROM agents WHERE project=? AND id=?",
+                               (target.project, target.agent)).fetchone()
+            return bool(agent and agent["state"] == "DISPATCHING" and
+                        agent["correlation"] == event["correlation_id"] and
+                        agent["url"] == target.url == job["url"] and
+                        job["project"] == target.project and
+                        job["prompt"] == prompt(event) and not queue.released_after_claim(db, row))
+    except Exception:
+        return False
