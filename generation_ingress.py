@@ -36,7 +36,9 @@ def deny_managed(c,project):
 
 def project_row(c,project):
     row=c.execute("SELECT * FROM gi_projects WHERE project=?",(project,)).fetchone()
-    cc.require(row is not None and row["mode"]==MODE,"managed ingress configuration unavailable")
+    marker=c.execute("SELECT value FROM settings WHERE key=?",(PREFIX+project,)).fetchone()
+    cc.require(row is not None and row["mode"] in (MODE,"FIXTURE_TURN_BINDING")
+               and marker is not None and marker[0]==row["mode"],"managed ingress configuration unavailable")
     return row
 
 
@@ -164,7 +166,7 @@ def open_fixture(q,project,*,operator_confirmed=False):
             WHERE project=? AND epoch=? AND revoked=0""",(project,p["epoch"])).fetchone(),
             "no approved current grant")
         c.execute("UPDATE gi_projects SET gate=1 WHERE project=?",(project,))
-        return {"mode":MODE,"epoch":p["epoch"],"gate":"OPEN_ADMISSION_ONLY"}
+        return {"mode":p["mode"],"epoch":p["epoch"],"gate":"OPEN_ADMISSION_ONLY" if p["mode"]==MODE else "OPEN_FIXTURE_TURNS"}
 
 
 def close_fixture(q,project,*,operator_confirmed=False):
@@ -225,6 +227,7 @@ class Pin:
     blob: str
     body_digest: str
     binding: tuple
+    attempt: str | None = None
 
 
 def unique_pairs(items):
@@ -269,7 +272,12 @@ def verify_pin(sources,binding,reference):
     cc.require(strict==event,"event content mismatch")
     doc=event["document"]
     regular_blob(checkout,doc["commit"],doc["path"])
-    return event,Pin(sd,reference["repository"],commit,path,obj,digest(event),binding)
+    attempt=reference.get("fixture_attempt")
+    cc.require((event["release_turn"] and isinstance(attempt,str)
+                and re.fullmatch(r"[a-f0-9]{48}",attempt))
+               or (not event["release_turn"] and attempt is None),
+               "explicit fixture release attempt required")
+    return event,Pin(sd,reference["repository"],commit,path,obj,digest(event),binding,attempt)
 
 
 def guard(c,event,repo,body_digest,proof):
@@ -288,10 +296,15 @@ def guard(c,event,repo,body_digest,proof):
     cc.require(binding==pin.binding and source_digest(sources[0])==pin.source_digest==binding[4],
                "admission binding changed")
     generation,route,cid,epoch,sd=binding
-    cc.require(event["schema_version"]==2 and event["release_turn"] is False
-               and event["release_correlation_id"] is None
-               and event["type"] in ("TASK_ASSIGNED","REPORT_READY") and not event["requires_user"],
-               "turn/release binding not implemented")
+    from generation_turns import enabled
+    turn_mode=enabled(c,project)
+    allowed=("TASK_ASSIGNED","REPORT_READY") if not event["release_turn"] else (
+        ("REPORT_READY","CHECKPOINT_READY","TURN_RELEASED") if turn_mode else ())
+    cc.require(event["schema_version"]==2 and event["type"] in allowed
+               and not event["requires_user"],"unsupported managed event")
+    cc.require((event["release_turn"] and isinstance(pin.attempt,str)
+                and re.fullmatch(r"[a-f0-9]{48}",pin.attempt))
+               or (not event["release_turn"] and pin.attempt is None),"attempt binding required")
     cc.require(grant["project"]==project and grant["agent"]==event["sender"]
                and "send" in grant["actions"] and event["recipient"] in grant["recipients"]
                and event["type"] in grant["event_types"],"event outside grant")
