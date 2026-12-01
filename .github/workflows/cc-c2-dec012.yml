@@ -1,0 +1,24 @@
+name: CC-C2 DEC-012 focused offline bridge
+on:
+  push:
+    branches: [work/cc-c2-mv3-integration]
+    paths: [cc_mv3_bridge.py, test_cc_mv3_bridge.py, .github/workflows/cc-c2-dec012.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify pin and focused fixture tests
+        shell: pwsh
+        run: |
+          $actual = git rev-parse HEAD
+          Write-Host "TESTED_SHA=$actual"
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          python -B -m unittest -v test_cc_mv3_bridge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
