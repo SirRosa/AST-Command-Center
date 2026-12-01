@@ -1,0 +1,16 @@
+{
+  "project_id": "CC-DEC012-REGISTERED-P06",
+  "task_id": "P06",
+  "event_id": "cc-reg-p06-continue",
+  "correlation_id": "cc-reg-p06-continue-turn",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "a8258d200bbb0f889cf688f8d7a9981965ae95b0",
+    "path": "tasks/CC-A3-P06-Continuation.md"
+  },
+  "receipt_source": "NEW_CHAT_INPUT",
+  "manual_relay": false,
+  "attempt": 1
+}
