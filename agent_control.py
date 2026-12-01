@@ -20,13 +20,15 @@ from command_center import HOME, ID, Queue, TYPES, require
 from cc_requests import (Parser, CANCEL_REASONS, identifier, route_digest, send,
                          reserve_resume, inspect_resume)
 
+from telemetry_reporting import TELEMETRY_ACTIONS, add_commands, execute_telemetry
+
 OPERATOR_HOME = HOME / "operator"
 POLICY = "agent-access.json"
 DB = "operator-queue.sqlite3"
 CONFIG = "operator.json"
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43,128}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
-ACTIONS = {"status", "send", "reserve", "resume-status", "cancel-resume", "pause-project"}
+ACTIONS = {"status", "send", "reserve", "resume-status", "cancel-resume", "pause-project"} | TELEMETRY_ACTIONS
 WORKER_TYPES = TYPES - {"TASK_ASSIGNED"}
 GRANT_FIELDS = {"token_sha256", "project", "agent", "role", "route_sha256",
                 "expires_at", "actions", "recipients", "event_types"}
@@ -118,20 +120,23 @@ class ScopedQueue(Queue):
         require(self.path.is_file() and (home / CONFIG).is_file(),
                 "operator database not initialized")
 
+    def validate_scope(self, c):
+        current = authenticate(self.home, self.token_digest, self.action)
+        require(current == self.grant, "grant changed")
+        row = c.execute("SELECT url FROM agents WHERE project=? AND id=?",
+                        (current["project"], current["agent"])).fetchone()
+        require(row is not None and hmac.compare_digest(route_digest(row["url"]),
+                                                        current["route_sha256"]),
+                "actor mapping changed or unregistered")
+        if self.bound_sources is not None:
+            require(sources_for(self.home,current["project"]) == self.bound_sources,
+                    "trusted source changed")
+
     @contextlib.contextmanager
     def db(self):
         require(self.path.is_file(), "operator database unavailable")
         with super().db() as c:
-            current = authenticate(self.home, self.token_digest, self.action)
-            require(current == self.grant, "grant changed")
-            row = c.execute("SELECT url FROM agents WHERE project=? AND id=?",
-                            (current["project"], current["agent"])).fetchone()
-            require(row is not None and hmac.compare_digest(route_digest(row["url"]),
-                                                            current["route_sha256"]),
-                    "actor mapping changed or unregistered")
-            if self.bound_sources is not None:
-                require(sources_for(self.home,current["project"]) == self.bound_sources,
-                        "trusted source changed")
+            self.validate_scope(c)
             yield c
 
     def ingest(self, event, repo):
@@ -239,7 +244,7 @@ class AgentParser(Parser):
         super().__init__(*args, **kwargs)
 
 
-def main(argv=None, stdin=None):
+def main(argv=None, stdin=None, *, generation_resolver=None):
     parser = AgentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=OPERATOR_HOME,
                         help="Existing operator home; never creates a new queue.")
@@ -256,6 +261,7 @@ def main(argv=None, stdin=None):
         p.add_argument("--release-correlation-id", required=True)
         if action=="cancel-resume":
             p.add_argument("--reason", choices=CANCEL_REASONS, required=True)
+    add_commands(subs)
     args = vars(parser.parse_args(argv))
     home, action = args.pop("home"), args.pop("action")
     try:
@@ -273,7 +279,9 @@ def main(argv=None, stdin=None):
         # Check mapping before external Git fetch, and recheck in every write.
         with q.db():
             pass
-        if action == "status":
+        if action in TELEMETRY_ACTIONS:
+            result = execute_telemetry(q, action, args, resolver=generation_resolver)
+        elif action == "status":
             result = status(q)
         elif action == "pause-project":
             require(grant["role"] == "coordinator", "coordinator required")
