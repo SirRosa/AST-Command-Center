@@ -67,9 +67,24 @@ class MV3Browser(Browser):
         session=self.call("Target.attachToTarget",{"targetId":tid,"flatten":True})["sessionId"]
         tab=(tid,session)
         self.tabs[tid]=tab
-        navigation=self.call("Page.navigate",{"url":url},session)
-        if navigation.get("errorText"):
-            raise RuntimeError("fixture navigation rejected: "+str(navigation["errorText"])[:100])
+        # A fresh target's initial blank navigation may race Page.navigate
+        # on Windows. Retry only the observed aborted fixture navigation,
+        # before any send; never retry the transport or any Queue claim.
+        for _ in range(50):
+            if self.eval(tab,"document.readyState==='complete' && location.href==='about:blank'"):
+                break
+            time.sleep(.1)
+        else:
+            raise RuntimeError("isolated blank fixture target unavailable")
+        for attempt in range(3):
+            navigation=self.call("Page.navigate",{"url":url},session)
+            error=navigation.get("errorText")
+            if not error:
+                break
+            if error!="net::ERR_ABORTED" or attempt==2:
+                raise RuntimeError("fixture navigation rejected: "+str(error)[:100])
+            print("MV3_FIXTURE_STARTUP_NAVIGATION_RETRY",attempt+1,flush=True)
+            time.sleep(.5)
         for _ in range(150):
             if self.eval(tab,"document.readyState==='complete' && location.href==="+json.dumps(url)):
                 return tab
