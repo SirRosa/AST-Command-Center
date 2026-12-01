@@ -1,3 +1,40 @@
+# HANDOFF — Dyrygent CC-3 / 2026-12-01 15:33 CET
+
+## Przejęcie odpowiedzialności
+CC-3 przejmuje pełną odpowiedzialność od CC-2. Jeden aktywny Dyrygent; CC-2 kończy koordynację. Najpierw aktualne AGENTS.md (autonomia DEC-011B), CONDUCTORS.md (§7), README.md, niniejsza sekcja, ostatnie wpisy PROGRESS.md oraz tasks/CC-DEC-012.md na main. Starsze wpisy są historyczne; nie wczytuj wszystkich raportów ani logów bez potrzeby. Aktualny stan weryfikuj przez rzeczywiste GitHub refs, diffs i dowody. Nie rozpoczynaj pracy od nowa.
+
+## Stan i ścieżka krytyczna
+- T03 S->R: ONE_WAY_PASS_SCOPED niezależnie zaakceptowany. A3 report feddb3434d4529c01bd0d42672c53853303e01b8; implementation 4d84304113c20f39c135f84c99a6b322b56ae7fa; contract d170946e8f4d59f184d118c94203cdea001d8678; original ReMCP PID 15732 actual background=true, compositionAttempted=true, sendInvoked=true, exit 0. Receiver receipt/ACK on independent branch and matching nonce verified. T01/T02 retired. Do not repeat T03 forward.
+- T03 reverse R->S: NOT_RUN at last inspected refs. Existing sender/receiver proof branch heads 2cb1e22ae7000f03503c028ae53fda50980d6e0d / 84c9a3cd3f60f538e7035039793746b8e5e86135; no reverse files. GitHub ACK is NOT reverse delivery.
+- Continuous OS focus invariant not measured in T03 sr, consumed extension/local config/bearer removal pending/unverified. No physical input according to scoped evidence. No global host audit.
+- Production MANUAL_ONLY; autonomous readiness UNKNOWN_BLOCKED. User-armed exact isolated target is not general unattended readiness. No automatic release of unknown chats, no bypass, output/history extraction or private API.
+
+## Active executors — do not reassign prematurely
+| Agent | Branch / observed pin | Status and next |
+|---|---|---|
+| CC-A3 | work/cc-a3-transport-poc / 0a94c945a489ddd561239ff280b21399f137396c | ROUNDTRIP_AND_TARGET_BINDING IN_PROGRESS. Six new files in transports/mv3_roundtrip/ since forward report, no final report at inspection. Owns worker/bridge. Prioritize actual R->S and exact registered binding; then provide minimal generic Queue prompt command + final authorization binding for C2. |
+| CC-C2 | work/cc-c2-mv3-integration / 0baec5e17d864661269e541fc4205131d2960d5d | MV3_CC_BRIDGE ACCEPTED_OFFLINE_SCOPED, 17/17 actual Windows CI 46668337669/job 142716322374 on 56df997a3505829ceecfa884d20bba115ea8f84e; actual worker wiring pending. R reverse sender when A3 prepares safe exact target; preserve proof branch. |
+| CC-D2 | work/cc-d2-transport-verification / c302dad417b4f3b4dfd79e7126af468401019e8f | T03_INDEPENDENT_ACCEPTANCE ACCEPTED_SCOPED; next independently verify actual reverse, then assembled bridge once ready. No repeat sr or new regression before candidate. |
+
+C2 delivery: tasks/CC-C2-DEC-012-Delivery.md and tasks/CC-C2-DEC-012-Interface.md at its pin. D2 delivery: tasks/CC-D2-DEC-012-T03-Acceptance.md at its pin. No merges of DEC-012 worker branches yet. Accepted main base contains 332/332 Windows regression + HTTP/worker fixture checks; not live transport. Older cutover d12267641e219279fb29421a1a19077b2d1a2d7e and operator workflow ba78b920ddc30b66204c946860045085fb3b4f91 accepted offline but integration deferred. Do not reopen these until transport gate. Bonus dashboard remains in README/reference, not MVP gate.
+
+## Next decisions
+1. Fetch current A3/C2/D2 refs and T03 proof branches; if new final evidence, verify and accept actual result, do not merely ask user to forward report. If A3 still working, preserve its autonomy. C2 acts as reverse sender only under prepared binding and finished A3 receiver turn.
+2. Actual reciprocal proof (fresh reverse nonce, pinned contract, source action and independent receipt) -> D2 independent verdict. No auto retry of uncertain effect.
+3. Minimal assembled integration with existing Queue, no second dispatcher/registry. C2 adapter fake-command tests passed; A3 actual command and generic Queue prompt/authorization still missing. Preserve UNKNOWN observation, exact claim, one-shot arm, pause/uncertainty/reconcile. D2 verifies integrated candidate and necessary regression only. Merge accepted deltas using exact head pins; not live deployment.
+4. Controlled operational pilot after reciprocal and assembled acceptance, isolated registered targets, minimal user setup and explicit actual readiness limitations. Only then assess wider PWG use. Do not claim autonomy from one-shot armed proof.
+
+## Operating rules / lessons from CC-2
+- User wants fastest functional result, not speculative infrastructure. TRANSPORT_FIRST. Avoid repeating accepted tests and asking for ordinary permissions; DEC-011B grants bounded isolated test autonomy. Real tool authorization, target verification, security, physical desktop and shared resource boundaries remain binding.
+- CHAT-ONLY (ordinary ChatGPT + GitHub/ReMCP), no Codex/Work/model API. Background First/Parallel First, no PWG/UE interference. No invented access or evidence. Verify actual commit, exact CI log/tested SHA and relevant diff. Do not fabricate context percentage.
+- 15-minute project checkpoint maximum; ordinary checkpoint does not require conductor report. Final delivery or actual blocker only. Keep concise Polish prompts, separate code block per agent, actual commits on GitHub. Review context risk after each delivery, proactively rotate after long/complex assignments. Previous A2/C/D retired; do not reactivate. Do not reassign A3/C2/D2 without reason or overlap.
+- CC-2 handoff is GitHub-only, no local process/slot or deployment by CC-2 in this turn. Current executor-owned local state and cleanup require verification by owner if relevant. No claims of background monitoring after response.
+- User correction: CC-2 previously over-prioritized infrastructure and required needless authorizations, and failed proactive context rotation. Do not repeat these errors. A real forward delivery now proves feasibility, not finished product.
+
+Checkpoint detail: PROGRESS.md commit b46bae0c243bfae275c37de51bc6d2f663fd123b. Decision: tasks/CC-DEC-012.md at 51e20853d1dada79001e3a4dd7958b152d53ac04. Earlier handoffs below are historical.
+
+---
+
 # HANDOFF — CC-2 DEC-012
 T03 actual background MV3 one-way transport corroborated by conductor (actual ReMCP 15732, exact nonce/receipt/ACK); D2 independent acceptance pending. See DEC-012 and PROGRESS.md for pins. A3 owns reverse and narrow target binding; C2 offline minimal bridge plus R reverse sender; D2 independent verifier. Existing branches retained; new C2 integration branch work/cc-c2-mv3-integration. DEC-011B autonomy applies; no repeat of T03 forward, no extra infrastructure, no production/PWG, no automated output extraction/bypass. Roundtrip NOT_RUN, autonomous readiness UNKNOWN_BLOCKED, MANUAL_ONLY. Noncritical work deferred. Earlier handoffs below historical.
 
