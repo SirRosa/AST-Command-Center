@@ -7,6 +7,7 @@ on:
       - cc_monitor_adapter.py
       - test_agent_monitor.py
       - test_monitor_bridge.py
+      - test_resume_bridge.py
       - .github/workflows/cc-d-integration.yml
 permissions:
   contents: read
@@ -20,6 +21,10 @@ jobs:
         with:
           ref: 64c571940e4ad8c552342c64afb7ef5a3705c0b4
           path: a2-pin
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e1611d7719fabb6b943ee8fdbaac0308928eba6
+          path: c-pin
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -32,6 +37,9 @@ jobs:
           $actual = git -C a2-pin rev-parse HEAD
           Write-Host "A2_PIN=$actual"
           if ($actual -ne "64c571940e4ad8c552342c64afb7ef5a3705c0b4") { throw "Wrong A2 pin" }
+          $c = git -C c-pin rev-parse HEAD
+          Write-Host "C_PIN=$c"
+          if ($c -ne "9e1611d7719fabb6b943ee8fdbaac0308928eba6") { throw "Wrong C pin" }
       - name: Monitor and bridge regression
         shell: pwsh
         run: |
@@ -39,3 +47,12 @@ jobs:
           python -B -m unittest -v test_agent_monitor test_monitor_bridge
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B agent_monitor.py
+      - name: Combined pinned C Queue and A2 fixture
+        shell: pwsh
+        run: |
+          $env:CC_D_A2_PIN_DIR = (Resolve-Path a2-pin).Path
+          $env:CC_D_C_PIN_DIR = (Resolve-Path c-pin).Path
+          Copy-Item c-pin/command_center.py command_center.py -Force
+          Copy-Item c-pin/cc_requests.py cc_requests.py -Force
+          python -B -m unittest -v test_resume_bridge test_monitor_bridge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
