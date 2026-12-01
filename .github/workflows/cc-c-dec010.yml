@@ -1,0 +1,27 @@
+name: CC-C DEC010 scoped workflow tests
+on:
+  push:
+    branches: [work/cc-c-operator-workflow]
+permissions:
+  contents: read
+jobs:
+  workflow-fixture:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify checkout and syntax
+        shell: pwsh
+        run: |
+          $actual = git rev-parse HEAD
+          Write-Host "TESTED_SHA=$actual"
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          python -B -m py_compile operator_workflow.py agent_session.py test_operator_workflow.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Operator session and scoped CLI fixtures
+        run: python -B -m unittest -v test_operator_workflow
