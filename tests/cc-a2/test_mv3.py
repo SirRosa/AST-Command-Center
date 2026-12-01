@@ -1,6 +1,6 @@
 """Windows-only real MV3 fixture. CDP pipe installs test extension and inspects
 synthetic pages only. All adapter operations go through MV3 HTTP RPC."""
-import json, os, shutil, subprocess, tempfile, time, unittest, threading
+import json, os, queue, subprocess, tempfile, time, unittest, threading
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from test_transport import Browser, Handler, event, REPO, ROOT
@@ -9,23 +9,45 @@ from transports.mv3_port import MV3Port
 from command_center import Queue
 
 class MV3Browser(Browser):
+    """Harness uses explicitly inherited Windows handles, not Unix fd 3/4."""
     def __init__(self,path,base,extension):
-        self.chrome=self.bridge=None
+        if os.name!="nt":
+            raise RuntimeError("Windows only")
+        import msvcrt
+        self.chrome=None
         self.tabs={}
         self.base=base
         self.profile=Path(path)/"profile"
         self.profile.mkdir()
+        self.outbox=queue.Queue()
+        self.seq=0
+        self.write_fd=self.read_fd=None
         chrome=os.environ.get("CC_A2_CHROME",r"C:\Program Files\Google\Chrome\Application\chrome.exe")
-        node=shutil.which("node")
-        if os.name!="nt" or not node or not Path(chrome).is_file():
-            raise RuntimeError("Windows existing Chrome and Node required")
+        if not Path(chrome).is_file():
+            raise RuntimeError("existing Chrome required")
+        read_child, self.write_fd=os.pipe()
+        self.read_fd, write_child=os.pipe()
+        handles=[msvcrt.get_osfhandle(fd) for fd in (read_child,write_child)]
+        for handle in handles:
+            os.set_handle_inheritable(handle,True)
+        si=subprocess.STARTUPINFO()
+        si.lpAttributeList={"handle_list":handles}
         try:
-            self.bridge=subprocess.Popen([node,str(Path(__file__).with_name("mv3_harness.cjs")),
-                chrome,str(self.profile),str(extension)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,text=True,encoding="utf-8")
-            init=json.loads(self.bridge.stdout.readline())
-            if not init.get("result",{}).get("id"):
-                raise RuntimeError("fixture extension load: "+str(init.get("error","missing id")))
+            self.chrome=subprocess.Popen([chrome,"--headless=new","--no-first-run",
+                "--no-default-browser-check","--disable-background-networking","--disable-sync",
+                "--disable-component-update","--remote-debugging-pipe",
+                "--remote-debugging-io-pipes="+",".join(map(str,handles)),
+                "--enable-unsafe-extension-debugging","--user-data-dir="+str(self.profile),
+                "about:blank"],startupinfo=si,close_fds=True,stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        finally:
+            os.close(read_child)
+            os.close(write_child)
+        threading.Thread(target=self._read,daemon=True).start()
+        try:
+            ext=self.call("Extensions.loadUnpacked",{"path":str(extension)})
+            if not ext.get("id"):
+                raise RuntimeError("fixture extension load: missing id")
             self.version=self.call("Browser.getVersion")["product"]
             self.front=self.add(base+"/fixture/c",False)
             self.back=self.add(base+"/fixture/w",True)
@@ -39,6 +61,49 @@ class MV3Browser(Browser):
         except BaseException:
             self.close()
             raise
+
+    def _read(self):
+        buffer=b""
+        try:
+            while True:
+                data=os.read(self.read_fd,4096)
+                if not data:
+                    break
+                buffer+=data
+                while b"\0" in buffer:
+                    raw,buffer=buffer.split(b"\0",1)
+                    msg=json.loads(raw)
+                    if "id" in msg:self.outbox.put(msg)
+        except (OSError,ValueError):
+            pass
+        self.outbox.put(None)
+
+    def call(self,method,params=None,session=None):
+        self.seq+=1
+        data={"id":self.seq,"method":method,"params":params or {}}
+        if session:data["sessionId"]=session
+        os.write(self.write_fd,json.dumps(data).encode()+b"\0")
+        until=time.monotonic()+8
+        while True:
+            msg=self.outbox.get(timeout=max(.01,until-time.monotonic()))
+            if msg is None:raise RuntimeError("fixture CDP pipe closed")
+            if msg["id"]!=self.seq:continue
+            if "error" in msg:raise RuntimeError(msg["error"]["message"])
+            return msg.get("result",{})
+
+    def close(self):
+        if self.write_fd is not None:
+            try:self.call("Browser.close")
+            except Exception:pass
+            os.close(self.write_fd)
+            self.write_fd=None
+        if self.chrome:
+            try:self.chrome.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.chrome.terminate();self.chrome.wait(timeout=5)
+        if self.read_fd is not None:
+            os.close(self.read_fd)
+            self.read_fd=None
 
 class MV3Tests(unittest.TestCase):
     @classmethod
