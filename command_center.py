@@ -122,6 +122,9 @@ class Queue:
         if prev:
             require(prev["digest"]==digest,"event ID collision")
             check_duplicate(c,e,receipt,prev)
+            if receipt is not None:
+                from generation_turns import check_release_replay
+                check_release_replay(c,e,proof[1].attempt)
             return False
         sender=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["sender"])).fetchone()
         target=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(e["project_id"],e["recipient"])).fetchone()
@@ -129,9 +132,10 @@ class Queue:
         released=release_correlation(e)
         turn=None
         if receipt is not None:
-            from generation_turns import release_target,unique_correlation
-            unique_correlation(c,e)
-            turn=release_target(c,e,receipt)
+            from generation_turns import enabled,release_target,unique_correlation
+            if enabled(c,e["project_id"]):
+                unique_correlation(c,e)
+                turn=release_target(c,e,receipt,proof[1].attempt)
         if receipt is None and released is not None and sender["state"]=="WORKING" and sender["correlation"]==released:
             c.execute("UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?",(e["project_id"],e["sender"]))
             self.release_resources(c,e["project_id"],e["sender"],released)

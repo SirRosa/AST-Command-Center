@@ -87,6 +87,8 @@ def eligible(c,row):
     p=gi.project_row(c,row["project"])
     if p["gate"]!=1 or row["local_resume"] or row["claim_seq"] is not None or row["lease"] is not None:
         return False
+    if c.execute("SELECT 1 FROM gt_attempts WHERE project=? AND phase='UNCERTAIN'",(row["project"],)).fetchone():
+        return False
     receipt=c.execute("SELECT * FROM gi_receipts WHERE event_id=?",(row["id"],)).fetchone()
     if (receipt is None or receipt["project"]!=row["project"]
         or receipt["body_digest"]!=row["digest"] or receipt["admission_seq"]!=row["seq"]):
@@ -96,6 +98,10 @@ def eligible(c,row):
     try:
         a,generation,route=route_binding(c,row["project"],row["recipient"])
         if a["state"]!="IDLE" or a["correlation"] is not None or a["url"]!=row["url"]:
+            return False
+        if not c.execute("""SELECT 1 FROM gi_grants WHERE project=? AND agent=? AND generation=?
+            AND route_digest=? AND epoch=? AND revoked=0""",
+            (row["project"],row["recipient"],generation,route,p["epoch"])).fetchone():
             return False
         event=json.loads(row["body"])
         unique_correlation(c,event)
@@ -156,17 +162,18 @@ def attempt_for(c,row,attempt=None):
     return t
 
 
-def release_target(c,event,receipt):
-    """Unique one-shot v2 correlation is the exact attempt binding.
-    Unknown or terminal attempts cannot receive new release events.
-    Called only after dedup; exact receipt replay has no side effect.
+def release_target(c,event,receipt,attempt):
+    """Require explicit local fixture attempt AND unique one-shot correlation.
+    No inference from current sender, time, or a later Git poll. The v2 body
+    is unchanged; the scoped admission explicitly binds the local attempt.
     """
     if not event["release_turn"]:
         return None
     cc.require(receipt is not None and enabled(c,event["project_id"]),"managed release unavailable")
     t=c.execute("SELECT * FROM gt_attempts WHERE project=? AND correlation=?",
                 (event["project_id"],event["release_correlation_id"])).fetchone()
-    cc.require(t is not None and t["agent"]==event["sender"] and t["generation"]==receipt[3]
+    cc.require(t is not None and t["attempt"]==attempt
+               and t["agent"]==event["sender"] and t["generation"]==receipt[3]
                and t["route_digest"]==receipt[6] and t["epoch"]==receipt[5]
                and t["task"]==event["task_id"] and t["release_id"] is None,
                "release binding mismatch")
@@ -175,6 +182,12 @@ def release_target(c,event,receipt):
     exact=attempt_for(c,row,t["attempt"])
     cc.require(exact["phase"] in ("DISPATCHING","WORKING","UNCERTAIN"),"turn already settled")
     return exact
+
+
+def check_release_replay(c,event,attempt):
+    if event["release_turn"]:
+        t=c.execute("SELECT attempt FROM gt_attempts WHERE release_id=?",(event["event_id"],)).fetchone()
+        cc.require(t is not None and t["attempt"]==attempt,"release attempt replay mismatch")
 
 
 def apply_release(q,c,t,event_id):
