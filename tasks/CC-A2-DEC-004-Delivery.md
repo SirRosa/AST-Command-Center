@@ -1,6 +1,6 @@
 # CC-A2 DEC-004 — REAL_READINESS_PATH
 
-**CHECKPOINT: PROBE_PREPARED_SCOPED / WINDOWS_CONTRACT_PASS / REAL_CONTROLS_NOT_RUN / REAL_READINESS_UNKNOWN / MANUAL_ONLY.** Operator-assisted real reference is necessary; this is not final readiness acceptance. Base b3a52976e59164a0b8f5b7f816cef540eaaf1772 (DEC-004 branch). No REF03 rerun, no MV3 transport regression, no production changes.
+**CHECKPOINT: REAL_FOREGROUND_CONTROLS_PASS_SCOPED / HIDDEN_ACCESS_INTERRUPTED / EDITOR_UNVERIFIED / REAL_READINESS_UNKNOWN / MANUAL_ONLY.** Operator-assisted real reference is necessary; this is not final readiness acceptance. Base b3a52976e59164a0b8f5b7f816cef540eaaf1772 (DEC-004 branch). No REF03 rerun, no MV3 transport regression, no production changes.
 
 ## Access path
 
@@ -23,3 +23,5 @@ Compare actual control metadata against operator labels, record whether hidden a
 
 ## First real operator reference (0.1.0, schema 1)
 Operator explicitly installed the probe in the separate profile and pasted sanitized output, 12 samples, stopped at 11087 ms coincident with switching tabs. 7 foreground BUSY_CANDIDATE samples (4036–10083 ms), all with one enabled Stop and no Send; one enabled Send at 3025 ms preceding BUSY; 3 earlier UNKNOWN without visible Send/Stop; editorCount=0 in every metadata-bearing sample. All 11 metadata samples activeTab=true and hidden=false. Final UNKNOWN TARGET_CHANGED, no proof of hidden-tab access or positive idle/service availability. Real foreground access PASS_SCOPED; Stop recognition PASS_SCOPED against operator's manual generation; editor detection FAIL_SCOPED; hidden observation NOT_OBSERVED (interrupted); READY remains UNKNOWN. No REF03 rerun. No automatic message sent. TARGET_CHANGED combined several possible causes; the report alone cannot prove permission loss, navigation or discard. 0.1.1 separates these terminal diagnostics and adds limited semantic composer candidates; no permissions changed, no fallback after missing URL, no relaxation of exact route/document checks. Next test: no new message; use completed sandbox chat, measure idle and switch to blank tab, return, copy schema-2 report. This is a new diagnosis of the unresolved boundary, not a repeat of proven generation or receipt.
+
+Windows revision 0.1.1: process 19160 exit 0, 15/15 simulated contract checks PASS (0.078 s). Updated files staged in the same isolated extension directory; git blob verification against commit 1b25e2ce8a6b7578b57da43c2feeda153bdf0675. No broader browser permissions or production changes. Operator must reload this extension manually, then perform one idle-only switch observation; no new generation, no REF03. If permission/identity is lost, capture terminates without an access workaround.
