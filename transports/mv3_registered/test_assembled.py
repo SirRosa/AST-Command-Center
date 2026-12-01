@@ -53,7 +53,7 @@ class Assembled(unittest.TestCase):
                     if request is not None:break
                     time.sleep(.02)
                 self.assertIsNotNone(request)
-                self.assertEqual(request["prompt"],prompt(self.e))
+                self.assertEqual(request["prompt"],self.q.render_prompt(self.e))
                 self.assertEqual(request["event_id"],"report")
                 self.assertEqual(request["correlation_id"],"turn")
                 k={"binding":BINDING,"request_id":request["request_id"]}
@@ -70,6 +70,13 @@ class Assembled(unittest.TestCase):
             self.assertEqual(adapter.dispatch_once(arm).queue_state,"ARM_CONSUMED")
             return out[0]
     def test_exact_queue_prompt_action_is_not_receipt(self):
+        a=self.attempt()
+        self.assertEqual((a.queue_state,a.input_status),("UNCERTAIN","INPUT_ACTION_CONFIRMED"))
+    def test_plain_document_reference_uses_exact_existing_queue_and_guard(self):
+        self.q=Queue(self.db,reference_format="plain")
+        self.assertNotIn("https://",self.q.render_prompt(self.e))
+        self.assertIn(self.e["document"]["commit"],self.q.render_prompt(self.e))
+        self.assertIn(self.e["document"]["path"],self.q.render_prompt(self.e))
         a=self.attempt()
         self.assertEqual((a.queue_state,a.input_status),("UNCERTAIN","INPUT_ACTION_CONFIRMED"))
     def test_pause_between_take_and_authorization(self):

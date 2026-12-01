@@ -42,8 +42,10 @@ def release_correlation(e):
     return e["correlation_id"] if e["schema_version"]==1 else e["release_correlation_id"]
 
 class Queue:
-    def __init__(self,path):
+    def __init__(self,path,*,reference_format="url"):
+        require(reference_format in ("url","plain"),"invalid reference format")
         self.path=path
+        self._reference_format=reference_format
         with self.db() as c:
             c.executescript("""
             CREATE TABLE IF NOT EXISTS agents(project TEXT,id TEXT,url TEXT UNIQUE, state TEXT NOT NULL, correlation TEXT, PRIMARY KEY(project,id));
@@ -64,6 +66,9 @@ class Queue:
             if "local_resume" not in columns:
                 c.execute("ALTER TABLE events ADD COLUMN local_resume INTEGER NOT NULL DEFAULT 0")
             c.execute("CREATE TABLE IF NOT EXISTS notices(event TEXT,kind TEXT,PRIMARY KEY(event,kind))")
+    def render_prompt(self,e):
+        """One canonical renderer for claim and exact authorization readback."""
+        return prompt(e,reference_format=self._reference_format)
     @contextlib.contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -195,7 +200,7 @@ class Queue:
             c.execute("UPDATE events SET state='DISPATCHING',lease=?,claim_seq=?,detail=NULL WHERE id=?",(lease,watermark,row["id"]))
             c.execute("UPDATE agents SET state='DISPATCHING',correlation=? WHERE project=? AND id=?",(e["correlation_id"],row["project"],row["recipient"]))
             c.execute("INSERT INTO resource_locks SELECT resource,project,agent,? FROM resource_requirements WHERE project=? AND agent=?",(e["correlation_id"],row["project"],row["recipient"]))
-            job={"event_id":row["id"],"project":row["project"],"lease":lease,"url":row["url"],"prompt":prompt(e)}
+            job={"event_id":row["id"],"project":row["project"],"lease":lease,"url":row["url"],"prompt":self.render_prompt(e)}
             if attempt is not None:job["fixture_attempt"]=attempt
             if row["local_resume"]:
                 from cc_requests import record_resume_claim
@@ -283,12 +288,19 @@ class Queue:
               "resource_locks":[dict(x) for x in c.execute("SELECT * FROM resource_locks ORDER BY resource")],
               "events":[dict(x) for x in c.execute("SELECT id,project,recipient,state,detail FROM events ORDER BY seq DESC LIMIT 100")]}
 
-def prompt(e):
+def prompt(e,*,reference_format="url"):
     from urllib.parse import quote
-    d=e["document"]; url="https://github.com/"+d["repository"]+"/blob/"+d["commit"]+"/"+quote(d["path"],safe="/")
+    require(reference_format in ("url","plain"),"invalid reference format")
+    d=e["document"]
+    if reference_format=="url":
+        reference="https://github.com/"+d["repository"]+"/blob/"+d["commit"]+"/"+quote(d["path"],safe="/")
+    else:
+        # Validated event fields retain the same exact immutable document.
+        # Avoid automatic rich-link widgets in the browser composer.
+        reference=f"repozytorium: {d['repository']}; commit: {d['commit']}; ścieżka: {d['path']}"
     if e["type"]=="RESUME_LOCAL":
-        return f"AST Command Center | RESUME | {e['event_id']}\nProjekt: {e['project_id']}; agent: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nKontynuuj wyłącznie niedokończone autoryzowane zadanie według checkpointu: {url}\nPrzestrzegaj bieżących decyzji i ograniczeń usługi. Zapisz kolejny checkpoint lub raport i zakończ turę."
-    return f"AST Command Center | {e['type']} | {e['event_id']}\nProjekt: {e['project_id']}; nadawca: {e['sender']}; adresat: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nOdczytaj wskazany dokument przez GitHub: {url}\nWykonaj tylko autoryzowany zakres. Zapisz raport i zdarzenie zgodnie z kontraktem projektu (release_correlation_id = identyfikator kończonej tury, nie kolejnego zadania), a następnie zakończ turę. Nie nasłuchuj."
+        return f"AST Command Center | RESUME | {e['event_id']}\nProjekt: {e['project_id']}; agent: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nKontynuuj wyłącznie niedokończone autoryzowane zadanie według checkpointu: {reference}\nPrzestrzegaj bieżących decyzji i ograniczeń usługi. Zapisz kolejny checkpoint lub raport i zakończ turę."
+    return f"AST Command Center | {e['type']} | {e['event_id']}\nProjekt: {e['project_id']}; nadawca: {e['sender']}; adresat: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nOdczytaj wskazany dokument przez GitHub: {reference}\nWykonaj tylko autoryzowany zakres. Zapisz raport i zdarzenie zgodnie z kontraktem projektu (release_correlation_id = identyfikator kończonej tury, nie kolejnego zadania), a następnie zakończ turę. Nie nasłuchuj."
 
 def git(path,*args):
     env=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="Never")

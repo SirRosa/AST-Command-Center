@@ -12,6 +12,21 @@ class Tests(unittest.TestCase):
         self.q.register("P","C","http://127.0.0.1:8765/fixture/c",True)
         self.q.register("P","W","http://127.0.0.1:8765/fixture/w",True)
     def tearDown(self):self.temp.cleanup()
+    def test_plain_reference_preserves_exact_fields_and_default(self):
+        e=event()
+        e["document"]["path"]="docs/exact path & notes.md"
+        validate(e,REPO)
+        self.assertIn("https://github.com/"+REPO,prompt(e))
+        q=Queue(self.path,reference_format="plain")
+        expected=prompt(e,reference_format="plain")
+        self.assertNotIn("https://",expected)
+        self.assertIn("repozytorium: "+REPO+"; commit: "+"a"*40+"; ścieżka: docs/exact path & notes.md",expected)
+        q.ingest(e,REPO);q.pause(False);a=q.claim(True)
+        self.assertEqual(a["prompt"],expected)
+        self.assertEqual(q.render_prompt(e),expected)
+        self.assertEqual(self.q.render_prompt(e),prompt(e))
+        with self.assertRaises(ValueError):Queue(self.path,reference_format="invalid")
+        with self.assertRaises(ValueError):prompt(e,reference_format="invalid")
     def test_paused_default(self):
         self.q.ingest(event(),REPO);self.assertIsNone(self.q.claim(True))
     def test_loop_and_release(self):
