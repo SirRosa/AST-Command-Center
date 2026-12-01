@@ -1,0 +1,7 @@
+# P05 — ROUNDTRIP_PASS_SCOPED
+
+Actual new CC-A3 input: REPORT_READY cc-reg-p05-reply, project CC-DEC012-REGISTERED-P05, correlation cc-reg-p05-reply-turn, sender CC-3. Exact pinned reply document a30eea392f31f641d18bd9076fa815605e151a4a read. Independent A3 reverse receipt 32f936a04c1b09760ea52bb4a280dea2f50597a9 recorded before reading reverse action evidence. Forward receipt 0cf1875c26526c1c353904d630a93a6c1a7cd447.
+
+CC-3 reverse action 3da1ba2b3343dfaae320c9761313b67c001b071f; actual ReMCP PID 27560 independently read: exit 0, 51861ms, exact expected prompt SHA256 d6ae71c3696788d2facf9ad4d385a80cc71ed4addd1e980f7186bbd6e42accb3, taken, authorization called/granted, composition and Send invoked, background true, INPUT_ACTION_CONFIRMED, paused, claim recorded, persisted UNCERTAIN. No retry. Independent receipt establishes scoped reverse delivery. P05 forward and reverse PASS_SCOPED; P06 continuation handoff earlier PASS_SCOPED. No manual relay observed; cooperative shared-account provenance, not cryptographic proof. No production reconciliation or queue mutation; prior P02 receipt UNKNOWN. Same-window transport, indefinite autonomy, autonomous readiness and general deployment not proven.
+
+This report closes cc-reg-p05-reply-turn, not a future turn. Release event is recorded only; no further send or listening in this turn.
