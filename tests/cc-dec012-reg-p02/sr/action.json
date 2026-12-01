@@ -1,0 +1,46 @@
+{
+  "project_id": "CC-DEC012-REGISTERED-P02",
+  "task_id": "P02",
+  "event_id": "cc-reg-p02-report",
+  "correlation_id": "cc-reg-p02-report-turn",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "event_commit": "1b5c501d8dfd3dbdd27bee2484ae5a72e7cb6dcd",
+  "document_commit": "82ea7d83a8b9472c1d65b6ced192221c4a6e93fd",
+  "runner_commit": "ee787915f953a4208bad3abfe72f62979569e723",
+  "attempt": 1,
+  "invocation": {
+    "tool": "ReMCP",
+    "pid": 12328,
+    "exit_code": 0,
+    "runtime_ms": 57148
+  },
+  "observed": {
+    "event_id": "cc-reg-p02-report",
+    "correlation_id": "cc-reg-p02-report-turn",
+    "direction": "sr",
+    "prompt_sha256": "da679e26937f884e3aea2133c7429bb188e9260b123caa467c3220b5642e8385",
+    "scope": "ISOLATED_LIVE_BROWSER_TEST",
+    "queue_state": "UNCERTAIN",
+    "input_status": "UNCERTAIN",
+    "reason": "TRANSPORT_RESULT",
+    "diagnostics": {
+      "stage": "RESULT_RECEIVED",
+      "observation": "BINDING_OBSERVED",
+      "contacts": 2,
+      "polls": 2,
+      "taken": true,
+      "authorization_called": true,
+      "result_received": true
+    },
+    "paused": true,
+    "persisted_event_state": "UNCERTAIN",
+    "claim_recorded": true
+  },
+  "authorization_granted": null,
+  "composition_attempted": null,
+  "send_invoked": null,
+  "receipt_verified": false,
+  "no_retry": true,
+  "limitations": "Runner emitted adapter-classified result, not raw broker result. Exact authorization decision and effect flags unknown. Do not retry or reconcile without recipient evidence."
+}
