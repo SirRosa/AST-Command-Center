@@ -161,3 +161,17 @@ CC-2 is sole conductor; previous conductor retired. Read requested main document
 | CC-A2 | work/cc-a2-ingress-contract | GENERATION_INGRESS_CONTRACT START_AUTHORIZED_OFFLINE |
 
 All baseline 52593eb5291ed3b71c4ccc9eb62fb77fcdbddcbe; branches created, nonoverlapping ownership. Prompts supplied to operator for manual transfer, delivery not confirmed. D is sole integrator, C prepares isolated real smoke without host execution, A2 resolves specific ingress ambiguity offline. Next: D acceptance/merge, then separately authorized isolated ReMCP smoke. GitHub/CI GRANTED, all local slots DENIED, Windows only. MANUAL_ONLY; real readiness UNKNOWN_BLOCKED; auto transport NOT_RUN; deployment NOT_RUN; no PWG/local operations. No repeated accepted tests.
+
+## 2026-12-01 — CC-2 DEC-008
+
+All DEC-007 deliveries read directly from GitHub after user notified completion. CC-D FINAL_DEC006_VERIFY ACCEPTED_SCOPED 0ef1cf64b5c2fc5e68eb1096ca07f41e98b496b3: actual job 142581095188/run 46629827123 successful, tested SHA d863c2b604ceff53e8c234197a8ee0cde7763b0a, 292/292 counted tests + HTTP/worker, three combined tests PASS. Final delta report only; PR #14 -> main 558d38eea83940902afa0a008a17f12c39cd96c1, verified only conductor docs differ from D tree. A2 GENERATION_INGRESS_CONTRACT ACCEPTED_OFFLINE_SCOPED 5d5e284b91b220a47cf3fe48edefcd46343e6f08; report/diff verified, no implementation or real identity proof. PR #15 merged. C RUNTIME_SMOKE_PREP ACCEPTED_PREPARED_OFFLINE fac4610d0403d6ac8a891b2a336d67cad70f1c93; report/diff/harness structure checked, execution NOT_RUN. PR #16 -> main 1bb22c99f031d11cd3e7d8cdfaa9d21b82da2681; only these docs/harness added relative to DEC-006 accepted tree.
+
+[DEC-008](tasks/CC-DEC-008.md), decision commit 69cdc302fdf12c2e8ef53c44780ffe4f796de602.
+
+| ID | Branch | Assignment |
+|---|---|---|
+| CC-C | work/cc-c-runtime-smoke | ISOLATED_REMCP_SMOKE START_AUTHORIZED_CONDITIONAL |
+| CC-A2 | work/cc-a2-generation-ingress | GENERATION_INGRESS_BASE START_AUTHORIZED_OFFLINE |
+| CC-D | integration/cc-dec-006 | ACCEPTED; no new work until evidence requiring integration |
+
+C and A2 share pinned baseline 1bb22c99f031d11cd3e7d8cdfaa9d21b82da2681. Branches created. C isolated disposable fixture host mutation granted conditionally only, no DESKTOP/UE/HEAVY_IO/PWG/shared checkout or production changes; verify device permission and absence of conflicts first. A2 all local slots denied. A2 minimal transactional admission slice, managed mode remains closed/fixture-only until full generational turn/release binding and cutover accepted. No autonomous actual transport, readiness UNKNOWN_BLOCKED, MANUAL_ONLY; real handoff and calibration NOT_RUN. Conductor performed GitHub only; no local operations. Next accept C actual smoke and decide manual pilot; A2 offline delivery independently.
