@@ -1,6 +1,6 @@
 # AST Command Center
 
-**Status:** MVP 0.3 — CHAT-ONLY / TRANSPORT_FIRST (DEC-011) — 2026-12-01. Accepted fixture integration: Windows CI 46650900107, 332/332 PASS + HTTP/Service Worker. P01 actual manual roundtrip accepted; real automated transport NOT_RUN, readiness UNKNOWN_BLOCKED. All noncritical work frozen until real one-shot transport feasibility resolved. New executor generations A3/C2/D2; deferred cutover/session workflow retained on pinned branches. MANUAL_ONLY. Current assignments: [DEC-011](tasks/CC-DEC-011.md), [PROGRESS.md](PROGRESS.md), [operator instructions](OPERATOR.md).
+**Status:** MVP 0.3 — CHAT-ONLY / TRANSPORT_FIRST (DEC-012) — 2026-12-01. Accepted fixture integration: Windows CI 46650900107, 332/332 PASS + HTTP/Service Worker. P01 actual manual roundtrip accepted. T03 actual MV3 background one-way communication corroborated by conductor (independent D2 acceptance pending); reciprocal UI delivery NOT_RUN, autonomous readiness UNKNOWN_BLOCKED. Production MANUAL_ONLY. Prioritize reciprocal proof and minimal bridge integration; other work remains frozen. Current assignments: [DEC-012](tasks/CC-DEC-012.md), [PROGRESS.md](PROGRESS.md), [operator instructions](OPERATOR.md).
 
 ## Cel
 
@@ -58,7 +58,7 @@ Zaimplementowane interfejsy (odbiór offline/fixture, nie produkcja):
 
 ## Kolejne wymagania użytkownika — telemetria kontekstu i cykl życia rozmów (2026-12-01)
 
-**Status: PARTIAL_OFFLINE_SCOPED.** Context telemetry, reporting i fixture-only lifecycle zintegrowane na main, wspólne Windows CI PASS. Realna kalibracja, handoff i tworzenie chatów NOT_RUN. Aktualne przydziały w DEC-011 i PROGRESS.md; wymagania poniżej pozostają docelowe.
+**Status: PARTIAL_OFFLINE_SCOPED.** Context telemetry, reporting i fixture-only lifecycle zintegrowane na main, wspólne Windows CI PASS. Realna kalibracja, handoff i tworzenie chatów NOT_RUN. Aktualne przydziały w DEC-012 i PROGRESS.md; wymagania poniżej pozostają docelowe.
 
 ### 1. Context telemetry — estymacja ryzyka utraty kontekstu
 
@@ -141,7 +141,7 @@ Decyzja użytkownika z 2026-11-30: dalsze prace prowadzi Dyrygent Command Center
 
 ### Historyczny plan realizacji — DEC-004 i dalsze zależności
 
-Historyczny plan zbiorczy DEC-004; nie jest aktualnym przydziałem ani zmianą uprawnień. Aktualne przydziały: [CC-DEC-011](tasks/CC-DEC-011.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
+Historyczny plan zbiorczy DEC-004; nie jest aktualnym przydziałem ani zmianą uprawnień. Aktualne przydziały: [CC-DEC-012](tasks/CC-DEC-012.md). Szczegóły kontraktów i telemetrii opisano wyżej, stan dostaw w PROGRESS.md.
 
 | Zakres | Stan i kolejność |
 |---|---|
@@ -167,4 +167,4 @@ Wymagania docelowe pozostają w planie niezależnie od tego, które są potrzebn
 - [ ] Panel, pauza i podstawowe blokady działają. Brak prywatnych danych w repozytorium.
 - [ ] Rzeczywisty commit oraz krótki raport PASS/FAIL/BLOCKED. Nie deklarować pełnej autonomii bez udanego testu rzeczywistej komunikacji.
 
-**Aktualny stan:** integracja offline i ręczna referencja REF03 zaakceptowane scoped. Realna automatyczna gotowość i dostarczanie pozostają niezweryfikowane. Dalsze decyzje i dowody w PROGRESS.md; tryb produkcyjny nieuruchomiony.
+**Aktualny stan:** integracja offline i ręczna referencja REF03 zaakceptowane scoped. T03 realne jednokierunkowe dostarczenie MV3 w tle potwierdzone przez Dyrygenta, niezależny odbiór D2 oczekuje; realna automatyczna gotowość i zwrotna dostawa nadal niezweryfikowane. Dalsze decyzje i dowody w PROGRESS.md; tryb produkcyjny nieuruchomiony.
