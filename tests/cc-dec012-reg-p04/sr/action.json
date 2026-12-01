@@ -1,0 +1,51 @@
+{
+  "project_id": "CC-DEC012-REGISTERED-P04",
+  "task_id": "P04",
+  "event_id": "cc-reg-p04-check",
+  "correlation_id": "cc-reg-p04-check-turn",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "event_commit": "b32cee14bd31ef5a36656afdb0a923616c956170",
+  "document_commit": "1598ea578b63fc0a79a4ebe9803833de53d30a32",
+  "runner_commit": "fd7706725aee351bb21c215a8528d13637a0c907",
+  "attempt": 1,
+  "invocation": {
+    "tool": "ReMCP",
+    "pid": 6696,
+    "exit_code": 0,
+    "runtime_ms": 38917
+  },
+  "observed": {
+    "event_id": "cc-reg-p04-check",
+    "correlation_id": "cc-reg-p04-check-turn",
+    "direction": "sr",
+    "prompt_sha256": "6b1b5fc443aa4c4110fda8932b2f97711418dc28e76f19c9b61d5f5868f1978b",
+    "scope": "ISOLATED_LIVE_BROWSER_TEST",
+    "queue_state": "UNCERTAIN",
+    "input_status": "UNCERTAIN",
+    "reason": "TRANSPORT_RESULT",
+    "diagnostics": {
+      "stage": "RESULT_RECEIVED",
+      "observation": "BINDING_OBSERVED",
+      "contacts": 2,
+      "polls": 2,
+      "taken": true,
+      "authorization_called": true,
+      "authorization_granted": true,
+      "result_received": true,
+      "transport_result": {
+        "background": true,
+        "compositionAttempted": true,
+        "reason": "DRAFT_MARKUP_UNSUPPORTED_HIDDEN_OR_NONEDITABLE",
+        "sendInvoked": false,
+        "status": "UNCERTAIN"
+      }
+    },
+    "paused": true,
+    "persisted_event_state": "UNCERTAIN",
+    "claim_recorded": true
+  },
+  "receipt_verified": false,
+  "no_retry": true,
+  "limitations": "Exact tag and hidden attribute not observed; composition attempted, Send not invoked, residual draft possible."
+}
