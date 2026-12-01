@@ -128,8 +128,24 @@ def reserve_resume(q, sources, *, now=None, **reference):
             "resume requires a releasing checkpoint without user intervention")
     release = e["release_correlation_id"]
     project, agent = e["project_id"], e["sender"]
+    # Before ingesting a releasing checkpoint, verify the previously acknowledged
+    # turn and task. In particular, a mismatched task must not unlock an agent.
+    # The existing polling contract remains unchanged; do not undo a checkpoint
+    # which polling already admitted. Recheck under the reservation transaction.
+    with q.db() as c:
+        candidates = [
+            row for row in c.execute("SELECT body,state FROM events WHERE project=? AND recipient=?",
+                                     (project, agent))
+            if json.loads(row["body"])["correlation_id"] == release
+        ]
+        if len(candidates) != 1 or candidates[0]["state"] != "DELIVERED":
+            return dict(result="REJECTED", checkpoint_event_id=e["event_id"],
+                        resume_state="NOT_REGISTERED", reason="TURN_NOT_CONFIRMED")
+        if json.loads(candidates[0]["body"])["task_id"] != e["task_id"]:
+            return dict(result="REJECTED", checkpoint_event_id=e["event_id"],
+                        resume_state="NOT_REGISTERED", reason="TASK_MISMATCH")
     # The checkpoint is a normal message to its recipient. Poll and CLI converge.
-    # A rejected resume does not roll back this independently valid notification.
+    # A later resume conflict does not undo this independently valid notification.
     q.ingest(e, reference["repository"])
     now = time.time() if now is None else now
     with q.db() as c:

@@ -270,6 +270,48 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertNotIn("SECRET_VALUE", json.dumps(result))
 
+    def test_wrong_task_does_not_release(self):
+        self.start_turn()
+        ref = self.checkpoint(task="Different")
+        self.assertEqual(reserve_resume(self.q, self.sources, **ref)["reason"], "TASK_MISMATCH")
+        self.assertEqual(len(self.q.state()["events"]), 1)
+        self.assertEqual(next(a for a in self.q.state()["agents"] if a["id"]=="W")["state"], "WORKING")
+
+    def test_project_pause_without_busy(self):
+        self.q.pause(False)
+        self.q.pause_project("P", True)
+        ref = self.publish("task")
+        self.assertEqual(send(self.q, self.sources, **ref)["queue_state"], "QUEUED")
+        self.assertIsNone(self.q.claim(True))
+        self.q.pause_project("P", False)
+        self.assertEqual(self.q.claim(True)["event_id"], "task")
+
+    def test_missing_document_and_ambiguous_source(self):
+        ref = self.publish("task", document=dict(repository=REPO, commit=self.doc, path="docs/missing.md"))
+        code, result = self.cli(send_main, self.argv(ref))
+        self.assertEqual((code,result["result"]), (2,"REJECTED"))
+        with self.assertRaises(ValueError):
+            send(self.q, self.sources+self.sources, **ref)
+        self.assertEqual(self.q.state()["events"], [])
+
+    def test_handoff_cancellation_is_permanent(self):
+        self.start_turn()
+        ref = self.checkpoint()
+        self.assertEqual(reserve_resume(self.q, self.sources, now=100, **ref)["result"], "ACCEPTED")
+        inspect_resume(self.q, "P", "W", "turn1", cancel="HANDOFF", now=101)
+        self.assertEqual(reserve_resume(self.q, self.sources, now=102, **ref)["resume_state"], "INVALIDATED")
+        self.assertEqual(self.status()["reason"], "HANDOFF")
+
+    def test_uncertain_turn_never_resumes(self):
+        self.q.pause(False)
+        send(self.q, self.sources, **self.publish("task"))
+        job = self.q.claim(True)
+        self.q.finish(job["event_id"], job["lease"], "UNCERTAIN")
+        ref = self.checkpoint()
+        result = reserve_resume(self.q, self.sources, **ref)
+        self.assertEqual(result["reason"], "TURN_NOT_CONFIRMED")
+        self.assertIsNone(self.q.claim(True))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
