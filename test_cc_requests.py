@@ -313,5 +313,341 @@ class RequestTests(unittest.TestCase):
         self.assertIsNone(self.q.claim(True))
 
 
+
+class PromotionTests(unittest.TestCase):
+    """Pure fixture evidence for DEC-002; no live adapter, no host access."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        self.ns = SimpleNamespace
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = Path(self.temp.name) / "queue.sqlite3"
+        self.q = cc.Queue(self.db)
+        self.url = "http://127.0.0.1:8765/fixture/w"
+        self.q.register("P", "W", self.url, True)
+        self.q.register("P", "C", "http://127.0.0.1:8765/fixture/c", True)
+        self.q.pause(False)
+        self.q.ingest(self.event("task", "C", "W", "turn1"), REPO)
+        job = self.q.claim(True)
+        self.q.finish(job["event_id"], job["lease"], "SENT")
+        self.cp = self.event("cp", "W", "C", "report1", release="turn1", kind="CHECKPOINT_READY")
+        self.assertEqual(self.reserve()["result"], "ACCEPTED")
+
+    def event(self, id, sender, recipient, corr, release=None, kind="TASK_ASSIGNED"):
+        return dict(schema_version=2,event_id=id,project_id="P",sender=sender,recipient=recipient,
+                    type=kind,task_id="T",correlation_id=corr,created_at="2026-12-01T00:00:00Z",
+                    document=dict(repository=REPO,commit="a"*40,path="docs/task.md"),
+                    release_turn=release is not None,release_correlation_id=release,requires_user=False)
+
+    def reserve(self):
+        # The accepted request tests separately exercise real Git verification.
+        with patch("cc_requests.verified_event", return_value=self.cp):
+            return reserve_resume(self.q, [], repository=REPO)
+
+    def obs(self, generation="fixture:1", **changes):
+        import time
+        fields = dict(target=self.ns(project="P",agent="W",url=self.url),
+                      generation=generation,state="READY",observed_at=time.monotonic(),
+                      identity_verified=True,turn_inactive=True,send_enabled=True,service_unrestricted=True)
+        fields.update(changes)
+        return self.ns(**fields)
+
+    def promote(self, obs=None, clear=True):
+        return self.q.promote_resume(obs or self.obs(), lifecycle_clear=clear)
+
+    def claim(self, obs=None, clear=True, id=None):
+        return self.q.claim(True, available={self.url}, event_id=id,
+                            resume_observation=obs or self.obs(),resume_lifecycle_clear=clear)
+
+    def authorize(self, job, obs=None, clear=True):
+        return self.q.authorize_resume(job,obs or self.obs(),lifecycle_clear=clear)
+
+    def state(self,id):
+        with self.q.db() as c:
+            return dict(c.execute("SELECT * FROM events WHERE id=?",(id,)).fetchone())
+
+    def status(self, cancel=None):
+        return inspect_resume(self.q,"P","W","turn1",cancel=cancel)
+
+    def decision(self):
+        self.q.ingest(self.event("decision","C","W","turn2"),REPO)
+
+    def expire(self):
+        with self.q.db() as c:
+            c.execute("UPDATE cc_resume_intents SET expires=0")
+
+    def test_promote_claim_authorize_delivery_one_shot(self):
+        id=self.promote()
+        self.assertTrue(id.startswith(cc.LOCAL_RESUME_PREFIX))
+        self.assertEqual(self.promote(),id)
+        row=self.state(id)
+        e=json.loads(row["body"])
+        self.assertEqual((row["local_resume"],e["type"],e["sender"],e["recipient"]),(1,"RESUME_LOCAL","W","W"))
+        self.assertNotEqual(e["correlation_id"],"turn1")
+        self.assertNotEqual(e["correlation_id"],id)
+        self.assertEqual(e["document"],self.cp["document"])
+        job=self.claim(id=id)
+        self.assertTrue(job["local_resume"])
+        self.assertIn("Kontynuuj",job["prompt"])
+        self.assertIn("/blob/"+"a"*40+"/docs/task.md",job["prompt"])
+        self.assertTrue(self.authorize(job))
+        self.assertFalse(self.authorize(job))
+        self.q.finish(id,job["lease"],"SENT")
+        self.assertEqual(self.state(id)["state"],"DELIVERED")
+        self.assertEqual(self.status()["resume_state"],"DELIVERED")
+        self.assertEqual(self.reserve()["result"],"DUPLICATE")
+        self.assertIsNone(self.promote())
+        self.q.ingest(self.event("nextcp","W","C","report2",release=e["correlation_id"],kind="CHECKPOINT_READY"),REPO)
+        self.assertEqual(next(a for a in self.q.state()["agents"] if a["id"]=="W")["state"],"IDLE")
+        self.assertIsNone(self.promote())  # no new intent registered
+
+    def test_concurrent_promotion(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        barrier=Barrier(4)
+        def run(_):
+            barrier.wait(timeout=10)
+            return self.promote()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            ids=list(pool.map(run,range(4)))
+        self.assertIsNotNone(ids[0])
+        self.assertEqual(len(set(ids)),1)
+        with self.q.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM events WHERE local_resume=1").fetchone()[0],1)
+
+    def test_restart_promoted_no_duplicate(self):
+        id=self.promote()
+        self.q=cc.Queue(self.db)
+        self.q.recover()
+        self.assertIsNone(self.promote())
+        self.assertIsNone(self.claim())
+        self.q.pause(False)
+        self.assertEqual(self.promote(),id)
+        self.assertEqual(self.claim(id=id)["event_id"],id)
+
+    def test_manual_only_no_resume_claim(self):
+        id=self.promote()
+        self.assertIsNone(self.q.claim(True,available={self.url},event_id=id))
+        self.assertIsNone(self.q.claim(False,event_id=id))
+        self.assertIsNone(self.claim(clear=False,id=id))
+        self.assertEqual(self.state(id)["state"],"QUEUED")
+        self.assertEqual(self.q.claim(True)["event_id"],"cp")
+
+    def test_no_ready_or_lifecycle_clearance(self):
+        import time
+        self.assertIsNone(self.q.promote_resume(None,lifecycle_clear=True))
+        self.assertIsNone(self.promote(clear=False))
+        for obs in (self.obs(state="BUSY"),self.obs(state="UNKNOWN"),self.obs(service_unrestricted=False),
+                    self.obs(identity_verified=False),self.obs(turn_inactive=False),self.obs(send_enabled=False),
+                    self.obs(observed_at=time.monotonic()-10),self.obs(observed_at=time.monotonic()+10),
+                    self.obs(target=self.ns(project="P",agent="W",url="http://127.0.0.1:8765/fixture/wrong"))):
+            self.assertIsNone(self.promote(obs))
+        self.assertIsNone(self.q.promote_resume(self.obs(),lifecycle_clear=True,max_age=float("inf")))
+        with self.q.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM events WHERE local_resume=1").fetchone()[0],0)
+
+    def test_live_route_denied_even_with_positive_observation(self):
+        live="https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"
+        with self.q.db() as c:
+            c.execute("UPDATE agents SET url=? WHERE project='P' AND id='W'",(live,))
+            from cc_requests import route_digest
+            c.execute("UPDATE cc_resume_intents SET route_digest=?",(route_digest(live),))
+        self.url=live
+        self.assertIsNone(self.promote())
+
+    def test_public_ingest_cannot_spoof_internal_namespace(self):
+        id=self.promote()
+        internal=json.loads(self.state(id)["body"])
+        with self.assertRaises(ValueError):
+            self.q.ingest(internal,REPO)
+        with self.assertRaises(ValueError):
+            self.q.ingest(self.event(id,"C","W","turn3"),REPO)
+        with self.assertRaises(ValueError):
+            self.q.ingest(self.event("fake","C","W",internal["correlation_id"]),REPO)
+        self.assertEqual(self.state(id)["state"],"QUEUED")
+
+    def test_decision_after_promotion_priority(self):
+        id=self.promote()
+        self.decision()
+        self.assertIsNone(self.claim(id=id))
+        ordinary=self.claim()
+        self.assertEqual(ordinary["event_id"],"decision")
+        self.assertNotIn("local_resume",ordinary)
+        self.assertIsNone(self.promote())
+        self.assertIn(self.status()["resume_state"],("INVALIDATED","CANCELLED"))
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+
+    def test_decision_between_claim_and_effect(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.decision()
+        self.assertFalse(self.authorize(job))
+        self.q.finish(id,job["lease"],"NOT_SENT")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+        self.assertEqual(self.claim()["event_id"],"decision")
+
+    def test_decision_after_authorization_uncertain(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.assertTrue(self.authorize(job))
+        self.decision()
+        self.q.finish(id,job["lease"],"UNCERTAIN")
+        self.assertEqual(self.state(id)["state"],"UNCERTAIN")
+        self.assertIsNone(self.claim())
+        self.q.pause(True)
+        self.q.reconcile(id,"NOT_SENT")  # operator verified no effect
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+        self.q.pause(False)
+        self.assertEqual(self.claim()["event_id"],"decision")
+
+    def test_global_project_pause_at_boundaries(self):
+        self.q.pause(True)
+        self.assertIsNone(self.promote())
+        self.q.pause(False)
+        self.q.pause_project("P",True)
+        self.assertIsNone(self.promote())
+        self.q.pause_project("P",False)
+        id=self.promote()
+        self.q.pause(True)
+        self.assertIsNone(self.claim(id=id))
+        self.q.pause(False)
+        self.q.pause_project("P",True)
+        self.assertIsNone(self.claim(id=id))
+        self.q.pause_project("P",False)
+        job=self.claim(id=id)
+        self.q.pause_project("P",True)
+        self.assertFalse(self.authorize(job))
+        self.q.finish(id,job["lease"],"NOT_SENT")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+
+    def test_cancel_before_claim(self):
+        id=self.promote()
+        self.status("MANUAL_RESUME")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+        self.assertIsNone(self.claim(id=id))
+        self.assertIsNone(self.promote())
+
+    def test_cancel_between_claim_and_effect(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.status("HANDOFF")
+        self.assertEqual(self.state(id)["state"],"DISPATCHING")
+        self.assertFalse(self.authorize(job))
+        self.q.finish(id,job["lease"],"NOT_SENT")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+        self.assertIsNone(self.promote())
+
+    def test_expiry_before_promotion(self):
+        self.expire()
+        self.assertIsNone(self.promote())
+        self.assertEqual(self.status()["reason"],"EXPIRED")
+
+    def test_expiry_before_claim(self):
+        id=self.promote()
+        self.expire()
+        self.assertIsNone(self.claim(id=id))
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+
+    def test_expiry_before_effect(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.expire()
+        self.assertFalse(self.authorize(job))
+        self.q.finish(id,job["lease"],"NOT_SENT")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+
+    def test_generation_change_before_claim(self):
+        id=self.promote()
+        self.assertIsNone(self.claim(self.obs("fixture:2"),id=id))
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+
+    def test_generation_change_before_effect(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.assertFalse(self.authorize(job,self.obs("fixture:2")))
+        self.q.finish(id,job["lease"],"NOT_SENT")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+
+    def test_mapping_change_before_claim(self):
+        id=self.promote()
+        with self.q.db() as c:
+            c.execute("UPDATE agents SET url=? WHERE project='P' AND id='W'",
+                      ("http://127.0.0.1:8765/fixture/new",))
+        self.url="http://127.0.0.1:8765/fixture/new"
+        self.assertIsNone(self.claim(id=id))
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+
+    def test_service_limit_before_effect(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.assertFalse(self.authorize(job,self.obs(service_unrestricted=False)))
+        self.status("SERVICE_LIMIT")
+        self.q.finish(id,job["lease"],"NOT_SENT")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+        self.assertIsNone(self.promote())
+
+    def test_stale_ready_rejected_before_effect(self):
+        import time
+        id=self.promote()
+        job=self.claim(id=id)
+        self.assertFalse(self.authorize(job,self.obs(observed_at=time.monotonic()-10)))
+        self.assertFalse(self.authorize(job,clear=False))
+        self.q.finish(id,job["lease"],"NOT_SENT")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+
+    def test_wrong_lease_and_prompt_no_authorization(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.assertFalse(self.authorize(dict(job,lease="bad")))
+        self.assertFalse(self.authorize(dict(job,prompt="forged")))
+        self.assertTrue(self.authorize(job))
+        self.q.finish(id,job["lease"],"SENT")
+
+    def test_sent_without_authorization_uncertain(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.q.finish(id,job["lease"],"SENT")
+        self.assertEqual(self.state(id)["state"],"UNCERTAIN")
+        self.assertIsNone(self.promote())
+        self.assertIsNone(self.claim())
+
+    def test_restart_after_authorization_uncertain(self):
+        id=self.promote()
+        job=self.claim(id=id)
+        self.assertTrue(self.authorize(job))
+        self.q=cc.Queue(self.db)
+        self.q.recover()
+        self.assertEqual(self.state(id)["state"],"UNCERTAIN")
+        self.assertEqual(self.status()["resume_state"],"UNCERTAIN")
+        self.status("CANCELLED")
+        self.assertEqual(self.state(id)["state"],"UNCERTAIN")
+        self.assertIsNone(self.promote())
+        self.q.reconcile(id,"NOT_SENT")
+        self.assertEqual(self.state(id)["state"],"CANCELLED")
+        self.q.pause(False)
+        self.assertIsNone(self.promote())
+        self.assertIsNone(self.claim())
+
+    def test_prior_turn_not_confirmed_at_promotion(self):
+        with self.q.db() as c:
+            c.execute("UPDATE events SET state='UNCERTAIN' WHERE id='task'")
+        self.assertIsNone(self.promote())
+        self.assertIn(self.status()["reason"],("PENDING_INBOUND","CHECKPOINT_UNVERIFIED"))
+
+    def test_resource_guard_still_enforced(self):
+        self.q.pause(True)
+        self.q.require_resource("P","W","UE")
+        self.q.require_resource("P","C","UE")
+        self.q.pause(False)
+        id=self.promote()
+        cp=self.q.claim(True,available={"http://127.0.0.1:8765/fixture/c"})
+        self.q.finish(cp["event_id"],cp["lease"],"SENT")
+        self.assertIsNone(self.claim(id=id))
+        self.q.ingest(self.event("releaseC","C","W","doneC",release="report1",kind="TURN_RELEASED"),REPO)
+        self.assertIsNone(self.claim(id=id)) # newer inbound release conservatively supersedes intent
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
