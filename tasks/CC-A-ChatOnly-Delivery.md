@@ -2,6 +2,8 @@
 
 **Status: PASS_SCOPED (czysta dostawa, potwierdzone ograniczenie starego transportu); BLOCKED (automatyczne dostarczanie do istniejących zwykłych rozmów); NOT_RUN (nowy cykl live).**
 
+**Nota aktualizacyjna 2026-12-01:** poniższy raport dokumentuje historyczny stan dostawy. Wymóg odrębnego potwierdzenia przez OpenAI, wskazany w historycznej analizie, został zniesiony decyzją użytkownika; nie jest aktualną instrukcją ani blokerem. Patrz [AGENTS.md](../AGENTS.md) i [PROGRESS.md](../PROGRESS.md). Techniczne wyniki, NOT_SENT i ograniczenia usługi pozostają bez zmian.
+
 ## Zakres i dowód
 
 - Nadrzędne polecenie: `tasks/CC-A.md` na main 209720332a47ba40f4c72dcd0b365e1b0a3d73f9. Odczytano AGENTS, README, CONDUCTORS, PROGRESS, HANDOFF i poprzedni raport.
