@@ -81,6 +81,33 @@ Cel: tworzyć nowe rozmowy Wykonawców i Dyrygentów, nadawać im uzgodnione naz
 
 Kryteria przyszłego odbioru: kompletność i pochodzenie metryk w kontrolowanej próbce; brak fałszywego licznika kontekstu; poprawne rozróżnianie przyczyn handoffu; kalibracja na wielu generacjach z uczciwie raportowanym błędem; izolowane tworzenie/nazwanie/rejestracja nowych chatów i przejście A → A2 bez utraty kolejki, bez duplikacji własności, bez przejęcia pulpitu i bez ingerencji w PWG. Najpierw fixture, rzeczywisty PoC dopiero w uzgodnionym zakresie. Nie uzależniać rozwiązania bieżącego transportu od pełnej realizacji telemetrii.
 
+### 3. Docelowy panel monitorowania agentów — bonusowy etap UI (decyzja użytkownika 2026-12-01)
+
+**Status: PLAN / BONUS, NOT_STARTED.** Referencja docelowego interfejsu, nie nowy warunek odbioru MVP ani aktualny przydział. Realizacja po stabilizacji głównego mechanizmu Command Center i po odrębnym przydziale. Forma techniczna pozostaje otwarta: aplikacja, lokalna strona internetowa lub skrypt z UI; preferować wykorzystanie istniejącego panelu i rejestru zamiast duplikowania rdzenia.
+
+Cel: jeden aktualizowany widok operacyjny pokazujący bieżącą obsadę i stan pracy agentów, umożliwiający użytkownikowi szybkie przejście do konkretnego chatu w celu sprawdzenia postępu, przyczyny błędu lub ręcznej interwencji.
+
+| Rola | Maksymalna równoczesna obsada |
+|---|---:|
+| Główny Nadzorca projektu | 1 |
+| Nadzorcy kontekstu | 2 |
+| Dyrygenci | 6 |
+| Wykonawcy (do 5 pod każdym Dyrygentem) | 30 |
+| Testerzy | 3 |
+| **Łącznie** | **42** |
+
+- Układ referencyjny: Nadzorca projektu u góry, dwóch Nadzorców kontekstu poniżej, sześć grup Dyrygentów z przypisanymi Wykonawcami (dwa rzędy po trzy grupy), trzech Testerów u dołu. Wyświetlać faktycznie zarejestrowanych agentów i ich aktualne generacje; puste miejsca nie oznaczają działających agentów. Liczby opisują docelową pojemność widoku, a nie obowiązek równoczesnego uruchomienia 42 chatów lub utrzymywania 42 otwartych kart.
+- Każdy agent: nazwa/rola, pasek szacowanego wykorzystania kontekstu (w praktyce empiryczne ryzyko przeciążenia zgodnie z pkt 1), niezależna lampka stanu pracy oraz klikalna ikona otwierająca przypisany chat. Pasek może przechodzić od zielonego przez żółty do czerwonego wraz ze wzrostem ryzyka; nie wolno przedstawiać go jako dokładnego procentu faktycznego okna kontekstowego. Brak wiarygodnych danych = UNKNOWN/CALIBRATING, nie 0%.
+- Lampka pracy: **zielona** — pracuje (WORKING); **żółta** — bezczynny/oczekuje (IDLE); **czerwona** — praca wstrzymana przez błąd (BLOCKED z potwierdzoną przyczyną). Kolory są niezależne od paska kontekstu. Pozostałe stany zachować z kontraktu stanów; niepewny lub nieaktualny stan oznaczyć jawnie jako nieznany, nie przypisywać mu fałszywie jednego z trzech kolorów.
+- Ikona obok każdego agenta (także Testerów i Nadzorców): pojedyncze kliknięcie użytkownika otwiera odpowiednią rozmowę aktualnej generacji lub przełącza na już otwartą kartę. Korzystać z lokalnego, zweryfikowanego mapowania project_id/agent_id/generacja → URL/ID chatu; przy braku mapowania nie otwierać domyślnej lub cudzej rozmowy. Nie wysyłać wiadomości, nie pobierać automatycznie treści rozmów i nie zapisywać prywatnych URL w repozytorium. Otwarcie służy ręcznej inspekcji przez użytkownika.
+- Wykorzystać autoryzowane zdarzenia, rejestr i telemetrię już przewidziane przez CC. Aktualizować stan przy zmianach danych, zachować rozróżnienie między stanem potwierdzonym, estymacją i brakiem danych. Nie zakłócać działających agentów ani pracy użytkownika.
+
+**Referencja użytkownika** (rozmieszczenie, paski kontekstu, lampki i ikony otwierania chatów; wygląd graficzny nie jest sztywną specyfikacją):
+
+![Szkic docelowego panelu Command Center](references/command-center-dashboard.png)
+
+Kryterium odbioru bonusowego: widok obsługuje maksymalną obsadę 42 agentów w poprawnej hierarchii, rozróżnia niezależne stany pracy i ryzyko kontekstu, poprawnie aktualizuje generację po handoffie i otwiera właściwy chat na jawne kliknięcie użytkownika. Sprawdzić również niepełną obsadę, brak danych oraz nieznane mapowanie. Najpierw testy na fixture, potem kontrolowany odbiór rzeczywisty; nie zmieniać bieżących uprawnień, przydziałów ani warunków MVP.
+
 ## Niezbędne funkcje pierwszej wersji
 
 - Rejestr projektów, Dyrygentów i Wykonawców; stabilny klucz project_id/agent_id oraz lokalne mapowanie na identyfikator/URL rozmowy. Tytuł czatu jest etykietą, nie kluczem routingu. Tworzenie nowych rozmów, nadawanie dokładnej nazwy i ponowne używanie istniejących; zweryfikować możliwości adaptera w Chrome.
