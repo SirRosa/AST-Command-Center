@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "project_id": "CC-DEC012-REGISTERED-P02",
+  "event_id": "cc-reg-p02-report",
+  "sender": "CC-A3",
+  "recipient": "CC-3",
+  "type": "REPORT_READY",
+  "task_id": "P02",
+  "correlation_id": "cc-reg-p02-report-turn",
+  "created_at": "2026-12-01T15:54:34.571Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "82ea7d83a8b9472c1d65b6ced192221c4a6e93fd",
+    "path": "tasks/CC-A3-DEC-012-P02-LiveReport.md"
+  },
+  "release_turn": false,
+  "release_correlation_id": null,
+  "requires_user": false
+}
