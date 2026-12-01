@@ -128,8 +128,8 @@ def serve(p,intent,expected):
                     if v["status"]=="INPUT_ACTION_CONFIRMED" and not all(v[k] is True for k in ("compositionAttempted","sendInvoked","background")): raise ValueError()
                     result=v;reply={"accepted":True}
                 else: raise ValueError()
-                body=json.dumps(reply).encode()
-                self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+                response_bytes=json.dumps(reply).encode()
+                self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(response_bytes)));self.end_headers();self.wfile.write(response_bytes)
             except (ValueError,TypeError,KeyError,OSError):
                 try:self.send_error(400)
                 except OSError:pass
