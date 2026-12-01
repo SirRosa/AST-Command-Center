@@ -1,0 +1,14 @@
+{
+  "project_id": "CC-DEC012-REPORT-01",
+  "task_id": "P01",
+  "sender": "S",
+  "recipient": "R",
+  "event_id": "report01-sr-message",
+  "correlation_id": "report01-sr-turn",
+  "contract_sha": "a000fc6b9036476ef21370d2cc9cf42612b46cc0",
+  "message_commit": "5fbb91684467fa8c44ba59ab2374054fd6060502",
+  "message_sha256": "a7aa5fa010fbeaf204473dffa26cffd929d51155f487e3fd29889b6eb3f8de86",
+  "nonce_sha256": "8ef25d3c1a3a09a2989fe44203dadae1a87e9f5cd558d50e33e6daa15fd7b9c7",
+  "attempt": 1,
+  "status": "INTENT_ONLY"
+}
