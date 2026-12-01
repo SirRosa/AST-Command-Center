@@ -1,0 +1,32 @@
+# CC-DEC-001 — przejęcie i równoległa realizacja MVP
+
+Data: 2026-12-01. Dyrygent Command Center. Baseline main: 58e56741fff22ee9b728b54a445e198f7c089660.
+
+## Decyzja
+
+START_AUTHORIZED_SCOPED: CC-A2, CC-C, CC-D. Obowiązuje CHAT-ONLY oraz AGENTS.md, CONDUCTORS.md, EVENT-PROTOCOL.md i README.md na main. Nie powtarzać audytów regulaminowych bez nowych przesłanek. Nie stosować CDP jako wymogu; nie osłabiać zabezpieczeń ani nie używać prywatnych endpointów, automatycznego odczytu odpowiedzi, obejścia limitów lub ochrony. Nie ingerować w PWG v3, nie uruchamiać starego live POC, nie zmieniać głównego profilu Chrome. Żaden przydział nie upoważnia do automatycznego wysyłania do rzeczywistych rozmów przed odbiorem technicznym. Zachować istniejące ręczne dostarczanie, kolejkę SQLite, rejestr i protokół v2. Nie ma decyzji o wdrożeniu produkcyjnym.
+
+## Wspólny kontrakt (właściciel: Dyrygent)
+
+- Zaufana, niezmienna referencja do zdarzenia GitHub (repo/pełny commit/path) i project_id/event_id identyfikują jedno żądanie; skrypt nie przyjmuje dowolnego tekstu promptu ani nie zastępuje walidacji źródła. Polling i jawne zgłoszenie mają zbiegać się w istniejącej deduplikacji, bez drugiej kolejki dostaw. Wynik przyjęcia nie oznacza dostarczenia.
+- Gotowość: READY/BUSY/UNKNOWN; READY oznacza niezależnie potwierdzoną właściwą rozmowę, brak aktywnej tury i możliwość zwykłej wysyłki, z aktualną obserwacją. Brak danych, sprzeczność, zmiana mapowania, stara obserwacja, ograniczenie usługi lub brak możliwości bezpiecznej weryfikacji => UNKNOWN/BUSY, bez dostawy. Samo release_turn/commit/brak przycisku Stop/upływ czasu nie wystarcza. Przed wysyłką ponownie sprawdzić gotowość, pauzę, korelację i istniejące zasady claim. Nie czytać treści rozmów.
+- Adapter: przyjmuje jedno poprawnie zarezerwowane żądanie; wynik SENT/NOT_SENT/UNCERTAIN zgodnie z istniejącą semantyką Queue.finish. SENT tylko z pozytywnym dowodem dostawy w tym samym mapowaniu; po niepewnym wykonaniu UNCERTAIN, bez automatycznego ponowienia. Kod diagnostyczny bez sekretów. CC-A2 proponuje minimalne sygnatury adaptera dla monitora; do tego czasu CC-D pracuje na wstrzykiwanych fixture, bez zależności od implementacji.
+- Wznowienie: żądanie powiązane z konkretnym checkpointem, project_id/agent_id i release_correlation_id kończonej tury; jednorazowe i trwałe, ograniczona ważność, nowsza decyzja/handoff/ręczne wznowienie unieważniają. Nie wznawiać zakończonych, zablokowanych, anulowanych, oczekujących na decyzję ani po ograniczeniu usługi. Przy kolizji pierwszeństwo ma decyzja/zadanie nad wznowieniem; wątpliwość => ręczna rekoncyliacja. Propozycja szczegółowej reprezentacji w istniejącej kolejce, bez alternatywnego dispatchera; uzgodnić z Dyrygentem przed zmianą publicznego kontraktu.
+
+## Przydziały
+
+### CC-A2 — transport (work/cc-a2-transport)
+
+Cel: rozstrzygnąć rzeczywistą przyczynę NOT_SENT, o ile zachowane dowody to umożliwiają, i dostarczyć izolowanego kandydata transportu z diagnostyką oraz niezależną obserwacją gotowości. Sprawdź historyczny raport CC-A, ab8c07d, różnice z aktualnym main, aktualne ograniczenia starego adaptera. Historyczne dwa NOT_SENT nie zawierają kodów przyczyny; nie przypisuj im hipotetycznej przyczyny. Dopuszczalny celowany odczyt niesekretnych metadanych historycznego testu (read-only), izolowane fixture lokalne bez wpływu na główny Chrome. Porównaj realne opcje bez z góry wybranego CDP. Zachowaj blokadę legacy live. Nie uruchamiaj produkcji, nie automatyzuj rzeczywistych rozmów w tym przydziale. Własność: nowy katalog transports/ (wyłącznie CHAT-ONLY), tests/cc-a2/, tasks/CC-A2-Delivery.md; istniejący adapter tylko odczyt, ewentualne zmiany poza zakresem uzgodnij. Odbiór: dowód diagnozy lub jawny brak danych, minimalny kontrakt gotowości/dostawy, pozytywne i negatywne fixture, brak przejęcia fokusu, niepewna dostawa bez retry, plan małego nowego PoC i dokładny SHA. Real live pozostaje NOT_RUN.
+
+### CC-C — wejścia skryptowe (work/cc-c-scripts)
+
+Cel: send_message.py i resume_agent.py, działające w izolacji bez transportu. Własność: te dwa pliki, cc_requests.py (jeśli potrzebny), command_center.py wyłącznie minimalna kompatybilna integracja trwałych żądań/deduplikacji, test_cc_requests.py i tasks/CC-C-Delivery.md. Nie zmieniaj panelu/adaptera/monitora. Użyj istniejącego zaufanego ingest/SQLite; nie twórz drugiej kolejki dostaw. Wejścia walidują identyfikatory, źródło, korelację i referencje; jednoznaczne, maszynowo czytelne wyniki przyjęcia, odrzucenia i duplikatu; bez sekretów. Nie deklaruj SENT. Testy: duplikat polling/CLI, zły odbiorca/źródło, busy, pauza, restart, jednorazowy resume i invalidacja według kontraktu. Jeśli potrzebna zmiana schema/kontraktu, zaproponuj kompatybilną minimalną deltę Dyrygentowi, nie dubluj infrastruktury. GitHub/CI, bez lokalnego hosta.
+
+### CC-D — monitor (work/cc-d-monitor)
+
+Cel: jeden lekki agent_monitor.py, współpracujący z istniejącym Queue i wstrzykiwanym adapterem, bez lokalnego LLM i bez procesu na agenta. Własność: agent_monitor.py, ewentualny cc_monitor_state.py, test_agent_monitor.py, tasks/CC-D-Delivery.md. Nie zmieniaj command_center.py, panelu, adaptera ani plików CC-C. Offline fixture gotowości; nie uruchamiaj stałego procesu na komputerze użytkownika. Odbiór: BUSY/UNKNOWN nigdy nie dostarczają; aktualne READY i niezależna weryfikacja przed claim/dostawą, zmiana stanu/routing, pauza, deduplikacja, restart i UNCERTAIN bez retry, brak wielokrotnej tury, test konkurencji i wygaśnięcia obserwacji. Monitor nie wymyśla sygnału READY z samego release; przy braku wiarygodnego adaptera pozostaje manual-only. Integracja skryptów/transportu przez Dyrygenta.
+
+## Zasoby i odbiór
+
+Wszystkim: GitHub/CI GRANTED, DESKTOP DENIED, produkcja/PWG DENIED, UE/BUILD DENIED, HEAVY_IO DENIED. CC-A2 jedynie izolowana lekka diagnostyka/fixture i celowany read-only przez ReMCP bez zmian profilu, bazy historycznej lub działających procesów; pozostałe lokalne sloty DENIED. Brak samowolnej instalacji/restartu Chrome i brak globalnego inputu. Checkpoint <=15 minut, raport tylko dostawa lub rzeczywisty bloker, zweryfikowany commit/ref/diff, testy rozdzielone fixture/live. Dyrygent integruje wybrane delty, utrzymuje kontrakt i PROGRESS; jeden odbiór ręcznego panelu na wydzielonych rozmowach (w tym WAV) oraz nowy ograniczony PoC rzeczywisty po potwierdzeniu gotowości i transportu; nie używać starego live POC ani PWG. Do tego czasu manualny fallback. 
