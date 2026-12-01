@@ -2,6 +2,7 @@
 All URLs are synthetic; no actual ChatGPT request or Send is issued.
 """
 import sqlite3, sys, tempfile, unittest
+from contextlib import closing
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from bridge import PROJECT, CONTRACT, resolve_registered_route, route_matches
@@ -14,7 +15,7 @@ class Binding(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.db=self.root/"queue.sqlite3"
         # This is the existing agents table definition, used as an isolated fixture.
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c, c:
             c.execute("CREATE TABLE agents(project TEXT,id TEXT,url TEXT UNIQUE,state TEXT NOT NULL,correlation TEXT,PRIMARY KEY(project,id))")
             c.executemany("INSERT INTO agents VALUES(?,?,?,'IDLE',NULL)",[(PROJECT,"S",S),(PROJECT,"R",R),("other","S","https://chatgpt.com/c/00000000-0000-0000-0000-000000000003")])
     def tearDown(self): self.temp.cleanup()
@@ -36,15 +37,15 @@ class Binding(unittest.TestCase):
         self.assertFalse(route_matches({**self.cfg(),"url":R}))
         self.assertFalse(route_matches({**self.cfg(),"contract":"0"*40}))
     def test_registry_change_and_invalid_url(self):
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c, c:
             c.execute("UPDATE agents SET url=? WHERE project=? AND id=?",("https://chatgpt.com/c/00000000-0000-0000-0000-000000000004",PROJECT,"S"))
         self.assertFalse(route_matches(self.cfg()))
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c, c:
             c.execute("UPDATE agents SET url=? WHERE project=? AND id=?",("https://example.test/",PROJECT,"S"))
         with self.assertRaises(ValueError):resolve_registered_route(self.db,PROJECT,"S")
     def test_duplicate_route_fails_closed_even_if_schema_corrupt(self):
         db=self.root/"corrupt.sqlite3"
-        with sqlite3.connect(db) as c:
+        with closing(sqlite3.connect(db)) as c, c:
             c.execute("CREATE TABLE agents(project TEXT,id TEXT,url TEXT)")
             c.executemany("INSERT INTO agents VALUES(?,?,?)",[(PROJECT,"S",S),(PROJECT,"R",S)])
         with self.assertRaises(ValueError):resolve_registered_route(db,PROJECT,"S")
