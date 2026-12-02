@@ -230,7 +230,9 @@ def status(q):
                    "task_id": safe_id(x["task"]), "correlation_id": safe_id(x["correlation"]),
                    "queue_state": safe_state(x["state"], EVENT_STATES),
                    "local_resume": x["local_resume"] == 1} for x in e_rows[:PAGE_LIMIT]]
+        from self_address import own_route
         return dict(result="FOUND", project_id=project, agent_id=agent, role=g["role"],
+                    self_address=own_route(c,g),
                     mode="MANUAL_ONLY", readiness="UNKNOWN",
                     allowed_actions=sorted(g["actions"]), allowed_recipients=sorted(g["recipients"]),
                     allowed_event_types=sorted(g["event_types"]),
