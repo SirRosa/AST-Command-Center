@@ -1,0 +1,243 @@
+"""Existing monitor + Queue + trusted local fixture Git source, no browser.
+
+Fixture adapter supplies independent simulated receipts and end observations.
+No real ChatGPT output, private API, actual transport or host operations.
+"""
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import command_center as cc
+from agent_monitor import Monitor, QueueResumeHooks, Observation, Delivery, FixtureTurnEnd
+from cc_requests import send, reserve_resume
+
+P="SELF-HOST-MONITOR"
+REPO="Fixture/Command-Center"
+W="http://127.0.0.1:8765/fixture/w"
+C="http://127.0.0.1:8765/fixture/c"
+
+
+class FixtureAdapter:
+    def __init__(self):
+        self.ready={"A5":True,"CC-3":True}
+        self.generation={"A5":"fixture-w1","CC-3":"fixture-c1"}
+        self.receipts={}
+        self.ends=set()
+        self.deliveries=[]
+        self.end_mode="exact"
+        self.next_outcome="SENT"
+
+    def observe(self,target):
+        ready=self.ready[target.agent]
+        return Observation(target,"READY" if ready else "BUSY",time.monotonic(),
+                           self.generation[target.agent],True,ready,ready,True)
+
+    def deliver(self,claim,observation,authorize):
+        target=observation.target
+        if not authorize():
+            return Delivery(target,observation.generation,"NOT_SENT",True,claim["event_id"],claim["lease"])
+        self.deliveries.append(claim["event_id"])
+        self.ready[target.agent]=False
+        outcome=self.next_outcome
+        if outcome=="SENT":
+            self.receipts[claim["event_id"]]=(target,observation.generation)
+        return Delivery(target,observation.generation,outcome,outcome=="SENT",claim["event_id"],claim["lease"])
+
+    def end(self,agent,event_id,corr):
+        target,g=self.receipts[event_id]
+        assert target.agent==agent
+        self.ends.add((event_id,corr,g))
+        self.ready[agent]=True
+
+    def ended(self,target,event_id,corr,generation):
+        # Separate simulated fixture truth, not a released DB state or a
+        # generic READY observation. Wrong generation/correlation never settle.
+        if (event_id,corr,generation) not in self.ends or not self.ready[target.agent]:
+            return None
+        g=self.generation[target.agent]
+        mode=self.end_mode
+        return FixtureTurnEnd(target,event_id,
+            "wrong-turn" if mode=="wrong-correlation" else corr,g,
+            time.monotonic()-30 if mode=="stale" else time.monotonic(),
+            True,mode!="busy",mode!="restricted")
+
+
+class SelfHostingMonitorTests(unittest.TestCase):
+    def setUp(self):
+        td=tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.root=Path(td.name)
+        self.repo=self.root/"source"
+        self.repo.mkdir()
+        self.git("init","-b","main")
+        self.git("config","user.email","fixture@example.invalid")
+        self.git("config","user.name","Fixture")
+        self.doc=self.publish("docs/task.md","Fixture task")
+        self.checkout=self.root/"checkout"
+        cc.git(self.root,"clone",str(self.repo),str(self.checkout))
+        original=cc.git
+        def local_git(path,*args):
+            if args==("remote","get-url","origin"):
+                return "https://github.com/"+REPO+".git"
+            return original(path,*args)
+        p=patch.object(cc,"git",side_effect=local_git)
+        p.start()
+        self.addCleanup(p.stop)
+        self.sources=[dict(checkout=str(self.checkout),repository=REPO,project=P,branch="main",event_directory="events")]
+        self.path=self.root/"queue.sqlite3"
+        self.q=cc.Queue(self.path,reference_format="plain")
+        self.q.register(P,"A5",W,True)
+        self.q.register(P,"CC-3",C,True)
+        self.q.set_turn_role(P,"A5","executor")
+        self.q.set_turn_role(P,"CC-3","conductor")
+        self.q.enable_turn_budget(6)
+        self.q.pause(False)
+        self.adapter=FixtureAdapter()
+        self.monitor=self.new_monitor()
+
+    def git(self,*args):
+        return cc.git(self.repo,*args)
+
+    def publish(self,path,body):
+        f=self.repo/path
+        f.parent.mkdir(parents=True,exist_ok=True)
+        f.write_text(body if isinstance(body,str) else json.dumps(body),encoding="utf-8")
+        self.git("add",path)
+        self.git("commit","-m","fixture "+path)
+        return self.git("rev-parse","HEAD")
+
+    def event(self,eid,sender,recipient,corr,*,kind="TASK_ASSIGNED",release=None,task="T"):
+        body=dict(schema_version=2,event_id=eid,project_id=P,sender=sender,recipient=recipient,
+                  type=kind,task_id=task,correlation_id=corr,created_at="2026-12-02T00:00:00Z",
+                  document=dict(repository=REPO,commit=self.doc,path="docs/task.md"),
+                  release_turn=release is not None,release_correlation_id=release,requires_user=False)
+        path="events/"+eid+".json"
+        pin=self.publish(path,body)
+        ref=dict(project=P,sender=sender,recipient=recipient,event_id=eid,correlation_id=corr,
+                 release_correlation_id=release,repository=REPO,commit=pin,path=path)
+        return ref
+
+    def new_monitor(self):
+        return Monitor(self.q,self.adapter,fixture=True,resume_hooks=QueueResumeHooks(lambda obs: True),
+                       fixture_turn_end=self.adapter.ended)
+
+    def ingest(self,*args,**kwargs):
+        self.assertEqual(send(self.q,self.sources,**self.event(*args,**kwargs))["result"],"ACCEPTED")
+
+    def checkpoint(self,n,corr):
+        ref=self.event("checkpoint"+str(n),"A5","CC-3","cp"+str(n),kind="CHECKPOINT_READY",release=corr)
+        self.assertEqual(reserve_resume(self.q,self.sources,**ref)["result"],"ACCEPTED")
+        return ref
+
+    def correlation(self,event_id):
+        with self.q.db() as c:
+            return json.loads(c.execute("SELECT body FROM events WHERE id=?",(event_id,)).fetchone()[0])["correlation_id"]
+
+    def delivered(self,eid=None):
+        result=self.monitor.tick()
+        self.assertEqual(result.status,"DELIVERED",result)
+        if eid is not None:self.assertEqual(result.event_id,eid)
+        return result.event_id
+
+    def start_worker(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        self.delivered("initial")
+        self.adapter.ready["CC-3"]=False # conductor is independently unavailable
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+
+    def test_two_resumes_report_next_assignment_same_monitor_and_queue(self):
+        self.start_worker()
+        prior="initial"
+        corr="turn0"
+        resume_ids=[]
+        for n in (1,2):
+            ref=self.checkpoint(n,corr)
+            self.assertEqual(reserve_resume(self.q,self.sources,**ref)["result"],"DUPLICATE")
+            self.assertEqual(self.monitor.tick().status,"WAITING")
+            self.assertEqual(self.q.turn_budget_status()["active"],1)
+            if n==2:
+                # The durable intent and generation binding survive exclusive
+                # restart; recovery pauses before deliberate fixture resume.
+                self.q=cc.Queue(self.path,reference_format="plain")
+                self.q.recover()
+                self.monitor=self.new_monitor()
+                self.assertEqual(self.monitor.tick().status,"PAUSED")
+                self.q.pause(False)
+            self.adapter.end("A5",prior,corr)
+            eid=self.delivered()
+            self.assertTrue(eid.startswith(cc.LOCAL_RESUME_PREFIX))
+            self.assertNotIn(eid,resume_ids)
+            resume_ids.append(eid)
+            self.assertEqual(self.q.turn_budget_status()["active"],1)
+            prior=eid
+            corr=self.correlation(eid)
+        self.ingest("final","A5","CC-3","report",kind="REPORT_READY",release=corr)
+        self.adapter.end("A5",prior,corr)
+        self.adapter.ready["CC-3"]=True
+        # Checkpoints are ordinary queued notifications in the existing
+        # contract; they remain FIFO and must also be settled, not discarded.
+        for eid,turn in (("checkpoint1","cp1"),("checkpoint2","cp2")):
+            self.delivered(eid)
+            self.ingest("release-"+eid,"CC-3","A5","end-"+eid,kind="TURN_RELEASED",release=turn)
+            self.adapter.end("CC-3",eid,turn)
+        self.delivered("final")
+        self.ingest("next","CC-3","A5","turn-next",release="report",task="T")
+        self.adapter.end("CC-3","final","report")
+        self.delivered("next")
+        self.assertEqual(self.adapter.deliveries,["initial",*resume_ids,"checkpoint1","checkpoint2","final","next"])
+        self.assertEqual(self.q.resume_targets(),[])
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.assertEqual(self.monitor.tick().status,"WAITING")
+
+    def test_generic_ready_stale_wrong_generation_and_wrong_correlation_do_not_free(self):
+        self.start_worker()
+        self.checkpoint(1,"turn0")
+        self.adapter.ready["A5"]=True
+        self.assertEqual(self.monitor.tick().status,"WAITING")
+        self.adapter.end("A5","initial","turn0")
+        for mode in ("wrong-correlation","stale","busy","restricted"):
+            self.adapter.end_mode=mode
+            self.assertEqual(self.monitor.tick().status,"WAITING")
+            self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.adapter.end_mode="exact"
+        self.adapter.generation["A5"]="changed"
+        self.assertEqual(self.monitor.tick().status,"WAITING")
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.adapter.generation["A5"]="fixture-w1"
+        self.assertTrue(self.delivered().startswith(cc.LOCAL_RESUME_PREFIX))
+
+    def test_uncertain_delivery_pauses_and_never_promotes_resume(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        self.adapter.next_outcome="UNCERTAIN"
+        self.assertEqual(self.monitor.tick().status,"RECONCILE_REQUIRED")
+        self.assertTrue(self.q.state()["paused"])
+        ref=self.event("cp","A5","CC-3","cp1",kind="CHECKPOINT_READY",release="turn0")
+        self.assertEqual(reserve_resume(self.q,self.sources,**ref)["reason"],"TURN_NOT_CONFIRMED")
+        self.assertEqual(self.monitor.tick().status,"PAUSED")
+        self.assertEqual(self.adapter.deliveries,["initial"])
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+
+    def test_service_latch_blocks_observation_dispatch_and_release(self):
+        self.start_worker()
+        self.checkpoint(1,"turn0")
+        self.adapter.end("A5","initial","turn0")
+        self.q.record_service_limit()
+        self.assertEqual(self.monitor.tick().status,"PAUSED")
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.assertEqual(self.adapter.deliveries,["initial"])
+        with self.assertRaises(ValueError):self.q.pause(False)
+        self.q.clear_service_limit(operator_confirmed=True)
+        self.assertEqual(self.monitor.tick().status,"PAUSED")
+        self.q.pause(False)
+        self.assertTrue(self.delivered().startswith(cc.LOCAL_RESUME_PREFIX))
+
+    def test_live_and_unbudgeted_monitor_are_not_enabled(self):
+        with self.assertRaises(ValueError):
+            Monitor(self.q,self.adapter,fixture_turn_end=self.adapter.ended)
+        other=cc.Queue(self.root/"unbudgeted.db")
+        m=Monitor(other,self.adapter,fixture=True,resume_hooks=QueueResumeHooks(lambda obs: True),
+                  fixture_turn_end=self.adapter.ended)
+        self.assertEqual(m.tick().status,"BUDGET_REQUIRED")

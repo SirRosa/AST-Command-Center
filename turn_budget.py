@@ -5,6 +5,9 @@ manual-only databases remain unchanged until explicitly enabled.
 """
 import hashlib
 import json
+import math
+import re
+import time
 
 LIMITS = {"conductor": 1, "executor": 4, "tester": 1}
 
@@ -33,6 +36,10 @@ def init(c):
         CHECK(phase IN ('ACTIVE','RELEASED','NOT_SENT')), handoff_request TEXT)""")
     if "handoff_request" not in {row[1] for row in c.execute("PRAGMA table_info(cc_turn_reservations)")}:
         c.execute("ALTER TABLE cc_turn_reservations ADD COLUMN handoff_request TEXT")
+    columns={row[1] for row in c.execute("PRAGMA table_info(cc_turn_reservations)")}
+    for name in ("fixture_generation","fixture_route_digest"):
+        if name not in columns:
+            c.execute("ALTER TABLE cc_turn_reservations ADD COLUMN "+name+" TEXT")
     c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS cc_turn_handoff_request
         ON cc_turn_reservations(handoff_request) WHERE handoff_request IS NOT NULL""")
     c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS cc_turn_one_active
@@ -237,6 +244,81 @@ def valid_claim(c, project, agent, event_id):
     r=active(c,project,agent)
     return bool(not paused(c) and consistent(c) and within(c)
                 and r is not None and r["event_id"]==event_id)
+
+
+FIXTURE_ROUTE=re.compile(r"http://127\.0\.0\.1:[0-9]+/fixture/[a-z0-9-]+")
+
+
+def bind_fixture_claim(c, job, target, generation):
+    """Bind the existing durable reservation to the exact observed fixture
+    generation before any effect. No live route or unguarded claim accepted.
+    """
+    from generation_ingress import managed
+    if (not cap(c) or managed(c,target.project) or not FIXTURE_ROUTE.fullmatch(target.url)
+            or not isinstance(generation,str) or not 0<len(generation)<=512
+            or not valid_claim(c,target.project,target.agent,job["event_id"])):
+        return False
+    r=active(c,target.project,target.agent)
+    row=c.execute("SELECT * FROM events WHERE id=?",(job["event_id"],)).fetchone()
+    a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(target.project,target.agent)).fetchone()
+    if (r is None or r["handoff_request"] is not None or row is None or a is None
+            or row["state"]!="DISPATCHING" or row["lease"]!=job.get("lease")
+            or row["project"]!=target.project or row["recipient"]!=target.agent
+            or row["claim_seq"]!=r["claim_seq"] or a["state"]!="DISPATCHING"
+            or a["correlation"]!=r["correlation"] or a["url"]!=target.url
+            or job.get("url")!=target.url or job.get("project")!=target.project):
+        return False
+    digest=hashlib.sha256(target.url.encode("utf-8")).hexdigest()
+    if r["fixture_generation"] is not None or r["fixture_route_digest"] is not None:
+        return r["fixture_generation"]==generation and r["fixture_route_digest"]==digest
+    c.execute("""UPDATE cc_turn_reservations SET fixture_generation=?,fixture_route_digest=?
+                 WHERE id=?""",(generation,digest,r["id"]))
+    return True
+
+
+def fixture_completed(c):
+    """Return exact settled, releasing fixture reservations eligible for an
+    independent end-of-turn check. Logical IDLE is only a precondition.
+    """
+    from generation_ingress import managed
+    if not cap(c) or paused(c) or not consistent(c) or not within(c):
+        return []
+    found=[]
+    for r in c.execute("""SELECT r.*,a.url FROM cc_turn_reservations r
+        JOIN agents a ON a.project=r.project AND a.id=r.agent
+        JOIN events e ON e.id=r.event_id AND e.project=r.project AND e.recipient=r.agent
+        WHERE r.phase='ACTIVE' AND r.handoff_request IS NULL
+          AND r.fixture_generation IS NOT NULL AND r.fixture_route_digest IS NOT NULL
+          AND a.state='IDLE' AND a.correlation IS NULL
+          AND e.state='DELIVERED' AND e.lease IS NULL AND e.claim_seq=r.claim_seq
+          AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=r.project)"""):
+        if (managed(c,r["project"]) or not FIXTURE_ROUTE.fullmatch(r["url"])
+                or hashlib.sha256(r["url"].encode("utf-8")).hexdigest()!=r["fixture_route_digest"]
+                or not has_release(c,r)):
+            continue
+        found.append(dict(project=r["project"],agent=r["agent"],url=r["url"],event_id=r["event_id"],
+                          correlation=r["correlation"],generation=r["fixture_generation"]))
+    return found
+
+
+def confirm_fixture_end(c, expected, evidence, *, max_age=5.0):
+    """Internal trusted fixture seam only. Exact generation, receipt, release,
+    route and fresh independently observed inactive turn must all agree.
+    No CLI or browser endpoint accepts these attestations.
+    """
+    if (expected not in fixture_completed(c) or evidence.target.project!=expected["project"]
+            or evidence.target.agent!=expected["agent"] or evidence.target.url!=expected["url"]
+            or evidence.event_id!=expected["event_id"] or evidence.correlation!=expected["correlation"]
+            or evidence.generation!=expected["generation"]
+            or type(evidence.observed_at) not in (int,float) or not math.isfinite(evidence.observed_at)
+            or not 0<=time.monotonic()-evidence.observed_at<=max_age
+            or not all(v is True for v in (evidence.identity_verified,evidence.turn_inactive,
+                                           evidence.service_unrestricted))):
+        return False
+    confirm_end(c,expected["project"],expected["agent"],expected["correlation"],
+                operator_confirmed_inactive=True)
+    c.execute("INSERT INTO log(event,action) VALUES(?,?)",(expected["event_id"],"fixture-turn-end-observed"))
+    return True
 
 
 def after_not_sent(c, row):

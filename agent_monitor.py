@@ -29,6 +29,21 @@ class Observation:
 
 
 @dataclass(frozen=True)
+class FixtureTurnEnd:
+    """Independent trusted fixture ground truth for one exact delivered turn.
+    NOT a live readiness implementation or an agent's self-attestation.
+    """
+    target: Target
+    event_id: str
+    correlation: str
+    generation: str
+    observed_at: float
+    identity_verified: bool = False
+    turn_inactive: bool = False
+    service_unrestricted: bool = False
+
+
+@dataclass(frozen=True)
 class Delivery:
     target: Target
     generation: str
@@ -127,7 +142,8 @@ class Monitor:
     def __init__(self, queue: Queue, adapter: Adapter | None = None, *,
                  fixture: bool = False, max_age: float = 5.0,
                  max_deliveries: int | None = None, clock=time.monotonic,
-                 resume_hooks: ResumeHooks | None = None):
+                 resume_hooks: ResumeHooks | None = None,
+                 fixture_turn_end: Callable[[Target, str, str, str], FixtureTurnEnd | None] | None = None):
         if not math.isfinite(max_age) or max_age <= 0:
             raise ValueError("invalid observation age")
         if max_deliveries is not None and (type(max_deliveries) is not int or max_deliveries <= 0):
@@ -139,6 +155,39 @@ class Monitor:
         self.max_deliveries = max_deliveries
         self.clock = clock
         self.resume_hooks = resume_hooks
+        if fixture_turn_end is not None and (not self.fixture or adapter is None or resume_hooks is None
+                                             or not callable(fixture_turn_end) or max_age>5):
+            raise ValueError("trusted fixture turn-end observer requires guarded fixture monitor")
+        self.fixture_turn_end = fixture_turn_end
+
+    def _settle_fixture_ends(self):
+        # No evidence source is enabled by default. Observation happens
+        # outside SQLite, then the exact reservation is revalidated under
+        # its existing write transaction. No manual or live route inferred.
+        with self.queue.db() as c:
+            if not budget.cap(c):
+                return Tick("BUDGET_REQUIRED")
+            if budget.paused(c):
+                return Tick("PAUSED")
+            if (not budget.consistent(c) or not budget.within(c)
+                    or c.execute("SELECT 1 FROM events WHERE state='UNCERTAIN' LIMIT 1").fetchone()):
+                c.execute("UPDATE settings SET value='1' WHERE key='paused'")
+                return Tick("RECONCILE_REQUIRED")
+            expected=budget.fixture_completed(c)
+        for e in expected:
+            target=Target(e["project"],e["agent"],e["url"])
+            started=time.monotonic()
+            try:
+                obs=self.fixture_turn_end(target,e["event_id"],e["correlation"],e["generation"])
+            except Exception:
+                continue
+            if (type(obs) is not FixtureTurnEnd or obs.target!=target
+                    or type(obs.observed_at) not in (float,int)
+                    or not started<=obs.observed_at<=time.monotonic()):
+                continue
+            with self.queue.db() as c:
+                budget.confirm_fixture_end(c,e,obs,max_age=self.max_age)
+        return None
 
     def _ready(self, obs, target, started):
         now = self.clock()
@@ -221,6 +270,8 @@ class Monitor:
                     AND (SELECT value FROM settings WHERE key='paused')='0'
                     AND NOT EXISTS (SELECT 1 FROM events WHERE state='DISPATCHING')""",
                     (target.project, target.agent, target.url)).fetchone()
+                if self.fixture_turn_end is not None and budget.active(c,target.project,target.agent) is not None:
+                    continue
             if row is None:
                 continue
             obs, started = self._observe(target)
@@ -241,6 +292,8 @@ class Monitor:
                     or claim["project"] != target.project):
                 return False
             if not budget.valid_claim(c,target.project,target.agent,row["id"]):
+                return False
+            if claim.get("prompt")!=self.queue.render_prompt(json.loads(row["body"])):
                 return False
             local = "local_resume" in row.keys() and row["local_resume"] == 1
             if (claim.get("local_resume") is True) != local:
@@ -324,6 +377,9 @@ class Monitor:
         if not self.fixture or self.adapter is None:
             return Tick("MANUAL_ONLY")
         try:
+            if self.fixture_turn_end is not None:
+                stop=self._settle_fixture_ends()
+                if stop is not None:return stop
             self._promote_ready()
         except Exception:
             return Tick("RESUME_POLICY_ERROR")
@@ -350,7 +406,19 @@ class Monitor:
                     or claim.get("project") != target.project or claim.get("url") != target.url
                     or not isinstance(claim.get("lease"), str) or not claim["lease"]):
                 return Tick("RECONCILE_REQUIRED", event_id)
-            return self._dispatch(claim, target, first)
+            if self.fixture_turn_end is not None:
+                try:
+                    with self.queue.db() as c:
+                        bound=budget.bind_fixture_claim(c,claim,target,first.generation)
+                    if not bound:
+                        return self._finish(claim,"NOT_SENT","STATE_CHANGED")
+                except Exception:
+                    return Tick("RECONCILE_REQUIRED",event_id)
+            result=self._dispatch(claim, target, first)
+            if self.fixture_turn_end is not None and result.status=="UNCERTAIN":
+                self.queue.pause(True)
+                return Tick("RECONCILE_REQUIRED",event_id)
+            return result
         return Tick("WAITING")
 
     def run(self, stop, interval=2.0):
@@ -361,7 +429,7 @@ class Monitor:
             return Tick("MANUAL_ONLY")
         while not stop.is_set():
             result = self.tick()
-            if result.status in ("RECONCILE_REQUIRED", "RESUME_POLICY_ERROR"):
+            if result.status in ("RECONCILE_REQUIRED", "RESUME_POLICY_ERROR", "BUDGET_REQUIRED"):
                 return result
             stop.wait(interval)
         return Tick("STOPPED")
