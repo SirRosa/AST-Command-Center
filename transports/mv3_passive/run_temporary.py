@@ -188,9 +188,9 @@ def local_routes(path,installation):
             all(isinstance(v,str) and CHAT.fullmatch(v) for v in by_id.values()),"LOCAL_ROUTE_SCOPE")
     # Read only the local declared route array, not pairing credentials.
     configured=(Path(installation)/"extension"/"routes.js").read_text(encoding="utf-8")
-    match=re.fullmatch(r"\s*const\s+CC_PASSIVE_ROUTES\s*=\s*(\[.*\])\s*;\s*",configured,re.S)
+    match=re.fullmatch(r"\s*(?:/\*[^*]*\*/\s*)?const\s+CC_PASSIVE_ROUTES\s*=\s*(?:Object\.freeze\(\s*(\[.*\])\s*\)|(\[.*\]))\s*;\s*",configured,re.S)
     require(match is not None,"INSTALLED_ROUTE_FORMAT")
-    items=json.loads(match[1],object_pairs_hook=unique_pairs)
+    items=json.loads(match[1] or match[2],object_pairs_hook=unique_pairs)
     require(items==routes or (isinstance(items,list) and len(items)==2 and
             all(type(x) is dict and set(x)=={"id","route"} for x in items) and
             {x["id"]:x["route"] for x in items}==by_id),"INSTALLED_ROUTE_MISMATCH")

@@ -21,6 +21,23 @@ jobs:
         run: |
           python -B -c "from transports.mv3_passive.run_temporary import TemporaryPilotSession, run_pilot; print('CONTROLLER_IMPORT_PASS')"
           python -B transports/mv3_passive/run_samewindow.py --help
+      - name: Verify installed A3 route format (synthetic only)
+        run: |
+          python -B - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import json
+          from transports.mv3_passive.run_temporary import local_routes
+          with TemporaryDirectory() as td:
+              root=Path(td)
+              (root/'extension').mkdir()
+              routes=[{'id':'A','route':'https://chatgpt.com/c/00000000-0000-0000-0000-000000000001'}, {'id':'B','route':'https://chatgpt.com/c/00000000-0000-0000-0000-000000000002'}]
+              p=root/'routes.json'
+              p.write_text(json.dumps(routes))
+              (root/'extension'/'routes.js').write_text('/* Private local A/B allowlist. Do not publish. */\nconst CC_PASSIVE_ROUTES = Object.freeze('+json.dumps(routes)+');')
+              assert local_routes(p,root)=={r['id']:r['route'] for r in routes}
+          print('A3_ROUTE_FORMAT_PASS')
+          PY
       - name: Build exact candidate payload (no installation)
         run: |
           echo "TESTED_SHA=$(git rev-parse HEAD)"
