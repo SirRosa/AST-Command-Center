@@ -211,5 +211,56 @@ class ManualWorkflow(unittest.TestCase):
         self.post("source",400,project="P",repo=REPO,branch="main",directory="events")
         self.assertEqual(self.op.config,Operator(Path(self.temp.name),True).config)
 
+class BudgetPanel(unittest.TestCase):
+    # Reuse setup and HTTP helper methods, not inherited legacy tests.
+    setUp=ManualWorkflow.setUp
+    tearDown=ManualWorkflow.tearDown
+    get=ManualWorkflow.get
+    post=ManualWorkflow.post
+    state=ManualWorkflow.state
+    lease=ManualWorkflow.lease
+    claim=ManualWorkflow.claim
+    finish=ManualWorkflow.finish
+    def test_budget_uses_existing_panel_queue(self):
+        q=self.op.q
+        self.post("budget-role",project="P",agent="W",role="executor")
+        self.post("budget-role",project="P",agent="C",role="conductor")
+        self.post("budget-enable",400,maximum="1",checked="no")
+        self.post("budget-enable",maximum="1",checked="yes")
+        self.assertTrue(q.turn_budget_status()["enabled"])
+        self.assertFalse((Path(self.temp.name)/"queue.sqlite3").exists())
+        q.ingest(event("job","C","W","turn1"),REPO)
+        self.post("pause",value="0")
+        self.claim("job")
+        self.finish("job","SENT")
+        q.ingest(event("release","W","C","rel","TURN_RELEASED","turn1"),REPO)
+        q.ingest(event("job2","C","W","turn2"),REPO)
+        page=self.get()
+        self.assertIn("1/1",page)
+        self.assertIn("IDLE · REZERWACJA",page)
+        self.claim("job2",400)
+        self.post("budget-confirm-end",400,project="P",agent="W",correlation="turn1",checked="no")
+        self.post("budget-confirm-end",project="P",agent="W",correlation="turn1",checked="yes")
+        self.assertEqual(q.turn_budget_status()["active"],0)
+        self.claim("job2")
+        self.finish("job2","NOT_SENT")
+        self.assertEqual(q.turn_budget_status()["active"],0)
+
+    def test_service_latch_and_manual_reservation(self):
+        self.post("budget-role",project="P",agent="C",role="conductor")
+        self.post("budget-enable",maximum="1",checked="yes")
+        self.post("pause",value="0")
+        self.post("budget-manual-start",400,project="P",agent="C",task="task",correlation="m1",checked="no")
+        self.post("budget-manual-start",project="P",agent="C",task="task",correlation="m1",checked="yes")
+        self.post("service-limit")
+        self.assertIn("SERVICE_LIMIT",self.get())
+        self.post("pause",400,value="0")
+        self.post("service-clear",400,checked="no")
+        self.post("service-clear",checked="yes")
+        self.assertTrue(self.op.q.state()["paused"])
+        self.post("budget-manual-cancel",project="P",agent="C",correlation="m1",checked="yes")
+        self.assertEqual(self.op.q.turn_budget_status()["active"],0)
+        self.post("pause",value="0")
+
 if __name__=="__main__":
     unittest.main()

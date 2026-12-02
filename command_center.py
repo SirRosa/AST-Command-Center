@@ -457,6 +457,7 @@ def play_notices(q,voice_files,include_reports=False,player=None):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--home",type=Path,default=HOME)
+    p.add_argument("--queue-db",type=Path,help="Existing exact Queue database; required for budget/service commands")
     s=p.add_subparsers(dest="cmd",required=True)
     s.add_parser("init");s.add_parser("status");s.add_parser("pause");s.add_parser("resume")
     s.add_parser("manual-next")
@@ -477,8 +478,28 @@ def main():
     f=s.add_parser("reconcile");f.add_argument("event");f.add_argument("outcome",choices=["SENT","NOT_SENT"])
     r=s.add_parser("register");r.add_argument("project");r.add_argument("agent");r.add_argument("url")
     a=s.add_parser("serve");a.add_argument("--port",type=int,default=8765);a.add_argument("--fixture",action="store_true");a.add_argument("--live",action="store_true")
-    args=p.parse_args(); home=args.home;home.mkdir(parents=True,exist_ok=True)
-    cfg=home/"config.json"; q=Queue(home/"queue.sqlite3")
+    args=p.parse_args(); home=args.home
+    budget_command=args.cmd.startswith("budget-") or args.cmd in ("service-limit","service-clear")
+    if budget_command:
+        # Never silently create/configure a different queue. An operator must
+        # choose the existing DB explicitly; the panel uses operator-queue.sqlite3.
+        if args.queue_db is None or not args.queue_db.is_file():
+            p.error("budget/service commands require --queue-db pointing to an existing Queue")
+        db=args.queue_db.resolve(strict=True)
+        try:
+            with contextlib.closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as c:
+                names={row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                require({"agents","events","settings","log"}.issubset(names),"not a Queue database")
+                require(c.execute("SELECT value FROM settings WHERE key='paused'").fetchone() is not None,"not an initialized Queue")
+        except (sqlite3.Error,ValueError) as exc:
+            p.error(str(exc))
+        q=Queue(db)
+    else:
+        if args.queue_db is not None:
+            p.error("--queue-db is only for budget/service commands")
+        home.mkdir(parents=True,exist_ok=True)
+        q=Queue(home/"queue.sqlite3")
+    cfg=home/"config.json"
     if args.cmd=="init":
         if not cfg.exists():cfg.write_text(json.dumps({"token":secrets.token_urlsafe(32),"sources":[]},indent=2),encoding="utf-8")
         print("Initialized:",home);return

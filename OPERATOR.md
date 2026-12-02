@@ -38,8 +38,14 @@ wyłączny aktualny checkout wszystkich klientów bazy. Nie mieszaj starego
 kodu z bazą, na której włączono strażnik. Domyślne legacy/manual-only pozostaje
 niezmienione; nie uznawaj wyłączonego strażnika za gotowość autonomiczną.
 
-W wyłącznym, zapauzowanym, rozliczonym checkoutcie (najpierw izolowanym)
-używaj istniejącego `command_center.py --home <katalog-tej-samej-bazy>`:
+Panel ma teraz sekcję „Budżet tur”, działającą na jego istniejącej bazie
+`operator-queue.sqlite3`, z konfiguracją ról, rozliczeniem i trwałą pauzą
+po ograniczeniu usługi. Do obsługi panelu używaj tych formularzy; nie
+uruchamiaj drugiego procesu na jego bazie. Dla niezależnego, wyłącznego,
+rozliczonego checkoutu CLI (najpierw izolowanego) wymagany jest jawny plik
+istniejącej bazy: `command_center.py --queue-db <dokładny-plik-Queue.sqlite3>`.
+Samo `--home` nie identyfikuje bazy panelu i nie jest wystarczające.
+CLI nie utworzy nowej bazy w ramach polecenia budżetowego:
 
 - `budget-role PROJECT AGENT conductor|executor|tester` — przypisanie ról
   zarejestrowanym członkom. Nadawca techniczny bez roli nie może dostać tury.
@@ -67,8 +73,8 @@ Rezerwacja powstaje atomowo w istniejącym Queue.claim, także dla resume i
 jawnej zarządzanej tury fixture; ręczny start korzysta z tego samego budżetu.
 Po restarcie niepewna rezerwacja pozostaje zajęta. Zmiana ról i przejęcie
 rozmowy nie są dopuszczalne dla nierozliczonego agenta. Dla aktywowanego
-strażnika istniejące formularze mogą pokazać logiczne IDLE przed końcowym
-potwierdzeniem; nie jest to gotowość — sprawdzaj budget-status.
+strażnika panel pokazuje REZERWACJA obok logicznego IDLE do czasu końcowego
+potwierdzenia; nie jest to gotowość. Stan widoczny jest też w budget-status.
 Aktualny monitor fixture przyjmuje wyłącznie jawny, świeży i tożsamościowo
 zweryfikowany sygnał SERVICE_LIMIT. Automatyczna live detekcja końca
 generacji/ograniczenia i budżetowanie rzeczywistego bootstrapu/handoffu

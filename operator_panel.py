@@ -13,7 +13,8 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-from command_center import HOME, ID, REPO, Queue, git, poll, prompt, require, play_notices
+from command_center import HOME, ID, REPO, Queue, git, poll, require, play_notices
+import turn_budget as budget
 
 PORT = 8876
 CSS = """body{font:15px system-ui,sans-serif;background:#111827;color:#e5e7eb;margin:0}
@@ -90,14 +91,18 @@ class Operator:
             self.poll_all()
             self.stop.wait(30)
 
-    def snapshot(self):
+    def snapshot(self, *, with_budget=False):
         with self.q.db() as c:
-            paused = c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0] == "1"
+            paused = budget.paused(c)
             agents = [dict(x) for x in c.execute("SELECT * FROM agents ORDER BY project,id")]
             events = [dict(x) for x in c.execute("SELECT e.*,a.url,a.state AS agent_state FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id ORDER BY e.seq DESC")]
             projects = {x[0] for x in c.execute("SELECT project FROM project_pauses")}
             locks = [dict(x) for x in c.execute("SELECT * FROM resource_locks ORDER BY resource")]
             history = [dict(x) for x in c.execute("SELECT at,event,action FROM log ORDER BY seq DESC LIMIT 50")]
+            if with_budget:
+                guard=budget.status(c)
+                assigned={(x["project"],x["agent"]):x["role"] for x in c.execute("SELECT * FROM cc_turn_roles")}
+                return paused, agents, events, projects, locks, history, guard, assigned
         return paused, agents, events, projects, locks, history
 
     def action(self, f):
@@ -108,6 +113,24 @@ class Operator:
             self.source(f["project"], f["repo"], f["branch"], f["directory"])
         elif a == "pause":
             self.q.pause(f["value"] == "1")
+        elif a == "budget-enable":
+            require(f.get("checked")=="yes","Potwierdź rozliczenie wszystkich tur zespołu.")
+            self.q.enable_turn_budget(int(f["maximum"]))
+        elif a == "budget-role":
+            self.q.set_turn_role(f["project"],f["agent"],f["role"])
+        elif a == "budget-confirm-end":
+            self.q.confirm_turn_end(f["project"],f["agent"],f["correlation"],
+                                    operator_confirmed_inactive=f.get("checked")=="yes")
+        elif a == "budget-manual-start":
+            self.q.reserve_manual_turn(f["project"],f["agent"],f["task"],f["correlation"],
+                                       operator_confirmed=f.get("checked")=="yes")
+        elif a == "budget-manual-cancel":
+            self.q.cancel_manual_turn(f["project"],f["agent"],f["correlation"],
+                                      operator_confirmed_no_effect=f.get("checked")=="yes")
+        elif a == "service-limit":
+            self.q.record_service_limit()
+        elif a == "service-clear":
+            self.q.clear_service_limit(operator_confirmed=f.get("checked")=="yes")
         elif a == "project":
             self.q.pause_project(f["project"], f["value"] == "1")
         elif a == "resource":
@@ -155,7 +178,7 @@ class Operator:
         return f'<a href="{esc(url)}" target="_blank" rel="noopener noreferrer">Otwórz rozmowę</a>'
 
     def render(self, message=""):
-        paused, agents, events, projects, locks, history = self.snapshot()
+        paused, agents, events, projects, locks, history, guard, assigned = self.snapshot(with_budget=True)
         with self.lock:
             sources = list(self.config["sources"])
             voice = dict(self.config.get("voice_files", {}))
@@ -166,12 +189,44 @@ class Operator:
         out = ['<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AST Command Center</title><style>'+CSS+'</style><script src="/copy.js" defer></script><main>',
                '<div class="header"><h1>AST Command Center · panel ręczny</h1><a href="/">Odśwież</a></div>',
                '<p class="muted">Tylko ręczne dostarczanie. Nie wysyła wiadomości do ChatGPT. Zdarzenia GitHub są sprawdzane co 30 s; odśwież widok przed kolejną wysyłką.</p>',
-               '<section><div class="header"><h2>Globalnie: '+("PAUSED" if paused else "RUNNING")+'</h2>'+f("pause",b("Wznów" if paused else "Wstrzymaj",True),value="0" if paused else "1")+f("poll",b("Sprawdź GitHub teraz"))+'</div>']
+               '<section><div class="header"><h2>Globalnie: '+("PAUSED" if paused else "RUNNING")+'</h2>'+f("pause",b("Wznów" if paused else "Wstrzymaj",True,disabled=guard["service_limit_latched"]),value="0" if paused else "1")+f("poll",b("Sprawdź GitHub teraz"))+'</div>']
         if message:
             out.append('<p role="status" class="alert">'+esc(message)+'</p>')
         out.append('<p class="muted">Pauza blokuje nowe rezerwacje, nie cofa już skopiowanej wiadomości. Wstrzymaj przed rekoncyliacją.</p></section>')
+        # This is the operator's existing database, not the legacy CLI home.
+        # These forms never send or authorize browser automation.
+        check=lambda label:'<label class="check"><input type="checkbox" name="checked" value="yes" required> '+esc(label)+'</label>'
+        role_options='<label>Rola<select name="role">'+''.join('<option value="'+esc(k)+'">'+esc(k)+'</option>' for k in budget.LIMITS)+'</select></label>'
+        reservations={(x["project"],x["agent"]):x for x in guard["reservations"]}
+        out.append('<section><h2>Budżet tur</h2>')
+        if guard["service_limit_latched"]:
+            out.append('<p role="status" class="alert">SERVICE_LIMIT — globalna blokada nowych wysyłek.</p>'+
+                f("service-clear",check("Potwierdzam ustanie ograniczenia usługi")+b("Usuń blokadę (pozostań w pauzie)")))
+        else:
+            out.append(f("service-limit",b("Wstrzymaj po ograniczeniu usługi")))
+        if guard["enabled"]:
+            out.append('<p class="state">'+esc(str(guard["active"])+"/"+str(guard["cap"]))+' aktywnych lub nierozliczonych tur</p>')
+            out.append('<p>'+esc(" · ".join(k+" "+str(guard["roles"][k])+"/"+str(v) for k,v in budget.LIMITS.items()))+'</p>')
+            if not guard["consistent"]:
+                out.append('<p class="alert">Niespójne rezerwacje — nowe przydziały zablokowane.</p>')
+            if reservations:
+                out.append('<table><tr><th>Agent / rola</th><th>Zadanie / korelacja</th><th>Rozliczenie</th></tr>')
+                for (p,a),r in reservations.items():
+                    fields=dict(project=p,agent=a,correlation=r["correlation"])
+                    logical=next((x for x in agents if x["project"]==p and x["id"]==a),{})
+                    done=f("budget-confirm-end",check("Niezależnie potwierdzam koniec generowania")+b("Rozlicz koniec tury",disabled=logical.get("state")!="IDLE"),**fields)
+                    if r["event_id"] is None:
+                        done+=f("budget-manual-cancel",check("Potwierdzam brak skutku ręcznego startu")+b("Anuluj niewykorzystaną rezerwację",disabled=not paused),**fields)
+                    out.append('<tr><td>'+esc(p+"/"+a+" · "+r["role"])+'</td><td>'+esc(r["task"]+" / "+r["correlation"])+'</td><td>'+done+'</td></tr>')
+                out.append('</table>')
+            out.append(f("budget-manual-start",field("project","Projekt")+field("agent","Agent")+field("task","Zadanie")+field("correlation","Nowa korelacja")+check("Rezerwuję przed ręcznym uruchomieniem")+b("Zarezerwuj turę",disabled=paused or not guard["consistent"])))
+        else:
+            out.append('<p class="alert">Strażnik wyłączony — tryb ręczny, nie gotowość autonomiczna.</p>')
+        out.append('<details><summary>Konfiguracja budżetu (w pauzie)</summary>'+
+            f("budget-role",field("project","Projekt")+field("agent","Agent")+role_options+b("Przypisz rolę",disabled=not paused))+
+            f("budget-enable",field("maximum","Maks. tur (1–6)",str(guard["cap"] or 6))+check("Wszystkie tury CC rozliczone")+b("Ustaw budżet",disabled=not paused or bool(reservations)))+'</details></section>')
         if current:
-            out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>'+esc(current["project"]+" / "+current["recipient"])+' · '+self.chat(current["url"])+'</p><p>Sprawdź, czy rozmowa nadal jest gotowa. Skopiuj wiadomość, wklej i wyślij samodzielnie. Nie wysyłaj ponownie, jeśli wynik jest niepewny. W razie pauzy nie wysyłaj nowej wiadomości.</p><textarea id="message" readonly>'+esc(prompt(json.loads(current["body"])))+'</textarea><button type="button" id="copy">Kopiuj wiadomość</button>'+f("finish",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Sprawdziłem rzeczywisty wynik</label>'+''.join(b(t,primary=(v=="SENT"),name="outcome",value=v) for v,t in [("SENT","Wysłano"),("NOT_SENT","Na pewno nie wysłano"),("UNCERTAIN","Niepewne")]),event=current["id"],lease=current["lease"])+'</section>')
+            out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>'+esc(current["project"]+" / "+current["recipient"])+' · '+self.chat(current["url"])+'</p><p>Sprawdź, czy rozmowa nadal jest gotowa. Skopiuj wiadomość, wklej i wyślij samodzielnie. Nie wysyłaj ponownie, jeśli wynik jest niepewny. W razie pauzy nie wysyłaj nowej wiadomości.</p><textarea id="message" readonly>'+esc(self.q.render_prompt(json.loads(current["body"])))+'</textarea><button type="button" id="copy">Kopiuj wiadomość</button>'+f("finish",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Sprawdziłem rzeczywisty wynik</label>'+''.join(b(t,primary=(v=="SENT"),name="outcome",value=v) for v,t in [("SENT","Wysłano"),("NOT_SENT","Na pewno nie wysłano"),("UNCERTAIN","Niepewne")]),event=current["id"],lease=current["lease"])+'</section>')
         out.append('<section><h2>2. Kolejka i rekoncyliacja</h2><div class="scroll"><table><thead><tr><th>Zdarzenie / typ</th><th>Odbiorca</th><th>Stan</th><th>Operacja</th></tr></thead><tbody>')
         active = [e for e in reversed(events) if e["state"] not in ("DELIVERED","RECORDED")]
         visible = active + [e for e in events if e["state"] in ("DELIVERED","RECORDED")][:30]
@@ -180,6 +235,13 @@ class Operator:
             op = ""
             if e["state"] == "QUEUED":
                 disabled = paused or current is not None or e["project"] in projects or e["agent_state"] != "IDLE" or e["retry_after"] > time.time()
+                if guard["enabled"]:
+                    key=(e["project"],e["recipient"])
+                    role=assigned.get(key)
+                    disabled = (disabled or not guard["consistent"] or key in reservations
+                        or role is None or guard["active"]>=guard["cap"]
+                        or (role is not None and guard["roles"][role]>=budget.LIMITS[role])
+                        or body["schema_version"]!=2)
                 op = self.chat(e["url"]) + f("claim", '<label class="check"><input type="checkbox" name="ready" value="yes" required> Agent gotowy</label>'+b("Rezerwuj",True,disabled),event=e["id"])
             elif e["state"] == "UNCERTAIN":
                 op = self.chat(e["url"]) + f("reconcile",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Sprawdziłem rozmowę</label>'+b("Wysłano",disabled=not paused,name="outcome",value="SENT")+b("Nie wysłano",disabled=not paused,name="outcome",value="NOT_SENT"),event=e["id"])
@@ -195,7 +257,7 @@ class Operator:
             out.append(f'<div class="header"><strong>{esc(p)} · {"PAUSED (projekt)" if p in projects else "PAUSED (globalnie)" if paused else "RUNNING"}</strong>'+f("project",b("Wznów projekt" if p in projects else "Wstrzymaj projekt"),project=p,value="0" if p in projects else "1")+'</div>')
         out.append('<div class="scroll"><table><tr><th>Projekt / agent</th><th>Stan</th><th>Korelacja</th><th>Rozmowa</th></tr>')
         for a in agents:
-            out.append(f'<tr><td>{esc(a["project"])} / {esc(a["id"])}</td><td>{esc(a["state"])}</td><td>{esc(a["correlation"])}</td><td>{self.chat(a["url"])}</td></tr>')
+            out.append(f'<tr><td>{esc(a["project"])} / {esc(a["id"])}</td><td>{esc(a["state"])}{" · REZERWACJA" if (a["project"],a["id"]) in reservations else ""}</td><td>{esc(a["correlation"])}</td><td>{self.chat(a["url"])}</td></tr>')
         out.append('</table></div>'+f("register",field("project","Projekt")+field("agent","Agent ID")+field("url","URL istniejącej rozmowy")+b("Zarejestruj",True)))
         out.append('<details><summary>Blokady zasobów</summary><p>'+esc("; ".join(x["resource"]+" → "+x["project"]+"/"+x["agent"] for x in locks) or "Brak aktywnych blokad")+'</p>'+f("resource",field("project","Projekt")+field("agent","Agent")+field("resource","Zasób")+b("Przypisz (w pauzie)"))+'</details></section>')
         out.append('<section><h2>4. Źródła GitHub</h2><p class="muted">Osobne lokalne repozytorium bez checkoutu. Zarejestruj nadawców i odbiorców przed wznowieniem.</p>')
