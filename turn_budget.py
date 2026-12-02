@@ -1,0 +1,240 @@
+"""Global turn budget on the existing Queue SQLite transaction.
+No transport or scheduler. Git release alone cannot free capacity; an
+independent operator confirmation of inactivity is required. Legacy
+manual-only databases remain unchanged until explicitly enabled.
+"""
+import json
+
+LIMITS = {"conductor": 1, "executor": 4, "tester": 1}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def setting(c, key):
+    row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def init(c):
+    c.execute("INSERT OR IGNORE INTO settings VALUES('turn_budget_cap','0')")
+    c.execute("INSERT OR IGNORE INTO settings VALUES('service_limit_latched','0')")
+    c.execute("""CREATE TABLE IF NOT EXISTS cc_turn_roles(
+        project TEXT NOT NULL, agent TEXT NOT NULL, role TEXT NOT NULL
+        CHECK(role IN ('conductor','executor','tester')), PRIMARY KEY(project,agent))""")
+    c.execute("""CREATE TABLE IF NOT EXISTS cc_turn_reservations(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, agent TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('conductor','executor','tester')),
+        correlation TEXT NOT NULL, task TEXT NOT NULL, event_id TEXT,
+        claim_seq INTEGER NOT NULL, phase TEXT NOT NULL
+        CHECK(phase IN ('ACTIVE','RELEASED','NOT_SENT')))""")
+    c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS cc_turn_one_active
+        ON cc_turn_reservations(project,agent) WHERE phase='ACTIVE'""")
+    c.execute("""CREATE INDEX IF NOT EXISTS cc_turn_history
+        ON cc_turn_reservations(project,agent,correlation)""")
+
+
+def cap(c):
+    return int(setting(c,"turn_budget_cap") or 0)
+
+
+def latched(c):
+    return setting(c,"service_limit_latched") == "1"
+
+
+def paused(c):
+    return setting(c,"paused") != "0" or latched(c)
+
+
+def active(c, project, agent):
+    return c.execute("""SELECT * FROM cc_turn_reservations
+        WHERE project=? AND agent=? AND phase='ACTIVE'""", (project,agent)).fetchone()
+
+
+def counts(c):
+    n = dict.fromkeys(LIMITS, 0)
+    for row in c.execute("SELECT role,COUNT(*) AS n FROM cc_turn_reservations WHERE phase='ACTIVE' GROUP BY role"):
+        n[row["role"]] = row["n"]
+    return n
+
+
+def consistent(c):
+    # Unknown unbudgeted activity fences new claims. IDLE is not sufficient
+    # to clear an existing reservation.
+    if c.execute("""SELECT 1 FROM agents a LEFT JOIN cc_turn_reservations r
+        ON r.project=a.project AND r.agent=a.id AND r.phase='ACTIVE'
+        WHERE (a.state!='IDLE' OR a.correlation IS NOT NULL)
+          AND (r.id IS NULL OR a.correlation IS NULL OR a.correlation!=r.correlation)
+        LIMIT 1""").fetchone():
+        return False
+    if c.execute("""SELECT 1 FROM cc_turn_reservations r
+        LEFT JOIN agents a ON a.project=r.project AND a.id=r.agent
+        LEFT JOIN cc_turn_roles t ON t.project=r.project AND t.agent=r.agent
+        WHERE r.phase='ACTIVE' AND (a.id IS NULL OR t.role IS NULL OR t.role!=r.role)
+        LIMIT 1""").fetchone():
+        return False
+    return not c.execute("""SELECT 1 FROM events e LEFT JOIN cc_turn_reservations r
+        ON r.event_id=e.id AND r.project=e.project AND r.agent=e.recipient AND r.phase='ACTIVE'
+        WHERE e.state IN ('DISPATCHING','UNCERTAIN') AND r.id IS NULL LIMIT 1""").fetchone()
+
+
+def within(c):
+    n = counts(c)
+    return sum(n.values()) <= cap(c) and all(n[k] <= LIMITS[k] for k in LIMITS)
+
+
+def enable(c, maximum):
+    require(type(maximum) is int and 1 <= maximum <= 6, "budget must be 1..6")
+    require(setting(c,"paused") == "1", "pause before budget configuration")
+    require(not c.execute("SELECT 1 FROM agents WHERE state!='IDLE' OR correlation IS NOT NULL").fetchone()
+            and not c.execute("SELECT 1 FROM events WHERE state IN ('DISPATCHING','UNCERTAIN')").fetchone()
+            and not c.execute("SELECT 1 FROM cc_turn_reservations WHERE phase='ACTIVE'").fetchone(),
+            "settle all active turns before budget configuration")
+    c.execute("UPDATE settings SET value=? WHERE key='turn_budget_cap'",(str(maximum),))
+
+
+def set_role(c, project, agent, role):
+    require(role in LIMITS, "invalid budget role")
+    require(setting(c,"paused") == "1", "pause before role configuration")
+    a = c.execute("SELECT state,correlation FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
+    require(a is not None and a["state"]=="IDLE" and a["correlation"] is None
+            and active(c,project,agent) is None, "registered unreserved idle agent required")
+    c.execute("""INSERT INTO cc_turn_roles(project,agent,role) VALUES(?,?,?)
+        ON CONFLICT(project,agent) DO UPDATE SET role=excluded.role""",(project,agent,role))
+
+
+def role_for(c, project, agent):
+    row=c.execute("SELECT role FROM cc_turn_roles WHERE project=? AND agent=?",(project,agent)).fetchone()
+    return row[0] if row else None
+
+
+def fresh_correlation(c, project, agent, correlation, event_id):
+    # Retry only the same event after positively settled NOT_SENT.
+    for row in c.execute("""SELECT phase,event_id FROM cc_turn_reservations
+        WHERE project=? AND agent=? AND correlation=?""",(project,agent,correlation)):
+        if event_id is None or row["event_id"] != event_id or row["phase"] != "NOT_SENT":
+            return False
+    for row in c.execute("""SELECT id,body FROM events WHERE project=? AND recipient=?
+        AND claim_seq IS NOT NULL""",(project,agent)):
+        if row["id"] != event_id and json.loads(row["body"])["correlation_id"] == correlation:
+            return False
+    return True
+
+
+def can_reserve(c, project, agent, correlation, event_id):
+    if not cap(c):
+        return True
+    if paused(c) or not consistent(c) or not within(c) or active(c,project,agent):
+        return False
+    role=role_for(c,project,agent)
+    if role is None:
+        return False
+    n=counts(c)
+    return sum(n.values()) < cap(c) and n[role] < LIMITS[role] and fresh_correlation(
+        c,project,agent,correlation,event_id)
+
+
+def reserve(c, project, agent, correlation, task, event_id, watermark):
+    if not cap(c):
+        return
+    require(can_reserve(c,project,agent,correlation,event_id), "turn budget unavailable")
+    c.execute("""INSERT INTO cc_turn_reservations(project,agent,role,correlation,task,event_id,claim_seq,phase)
+        VALUES(?,?,?,?,?,?,?,'ACTIVE')""",(project,agent,role_for(c,project,agent),correlation,task,event_id,watermark))
+
+
+def matches(r, e):
+    return (e.get("schema_version")==2 and e.get("release_turn") is True
+            and e.get("project_id")==r["project"] and e.get("sender")==r["agent"]
+            and e.get("release_correlation_id")==r["correlation"] and e.get("task_id")==r["task"])
+
+
+def has_release(c, r):
+    return any(matches(r,json.loads(row["body"])) for row in c.execute(
+        "SELECT body FROM events WHERE project=? AND seq>?",(r["project"],r["claim_seq"])))
+
+
+def allow_legacy_release(c, e):
+    if not cap(c):
+        return True
+    r=active(c,e["project_id"],e["sender"])
+    return r is not None and matches(r,e)
+
+
+def release_after_claim(c, row):
+    if not cap(c):
+        return None
+    r=active(c,row["project"],row["recipient"])
+    return bool(r is not None and r["event_id"]==row["id"] and has_release(c,r))
+
+
+def valid_claim(c, project, agent, event_id):
+    if not cap(c):
+        return True
+    r=active(c,project,agent)
+    return bool(not paused(c) and consistent(c) and within(c)
+                and r is not None and r["event_id"]==event_id)
+
+
+def after_not_sent(c, row):
+    if not cap(c):
+        return
+    r=active(c,row["project"],row["recipient"])
+    require(r is not None and r["event_id"]==row["id"], "budget settlement mismatch")
+    state=c.execute("SELECT state FROM events WHERE id=?",(row["id"],)).fetchone()[0]
+    a=c.execute("SELECT state,correlation FROM agents WHERE project=? AND id=?",(r["project"],r["agent"])).fetchone()
+    if state in ("QUEUED","CANCELLED") and a["state"]=="IDLE" and a["correlation"] is None and not has_release(c,r):
+        c.execute("UPDATE cc_turn_reservations SET phase='NOT_SENT' WHERE id=?",(r["id"],))
+
+
+def confirm_end(c, project, agent, correlation, *, operator_confirmed_inactive=False):
+    require(operator_confirmed_inactive is True,"independent inactive-turn confirmation required")
+    r=active(c,project,agent)
+    require(cap(c) and r is not None and r["correlation"]==correlation,"reservation mismatch")
+    a=c.execute("SELECT state,correlation FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
+    require(a is not None and a["state"]=="IDLE" and a["correlation"] is None and has_release(c,r),
+            "exact release and settled inactive agent required")
+    if r["event_id"] is not None:
+        row=c.execute("SELECT state FROM events WHERE id=?",(r["event_id"],)).fetchone()
+        require(row is not None and row["state"]=="DELIVERED","delivery not settled")
+    c.execute("UPDATE cc_turn_reservations SET phase='RELEASED' WHERE id=?",(r["id"],))
+    c.execute("INSERT INTO log(event,action) VALUES(?,?)",(r["event_id"] or correlation,"budget-end-confirmed"))
+
+
+def reserve_manual(q,c,project,agent,task,correlation,*,operator_confirmed=False):
+    from generation_ingress import managed
+    require(operator_confirmed is True and cap(c) and not paused(c),"explicit pre-start reservation required")
+    require(not managed(c,project),"managed fixture turn must use existing claim")
+    require(not c.execute("SELECT 1 FROM project_pauses WHERE project=?",(project,)).fetchone(),"project paused")
+    a=c.execute("SELECT state,correlation FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
+    require(a is not None and a["state"]=="IDLE" and a["correlation"] is None,"registered idle agent required")
+    require(not c.execute("""SELECT 1 FROM resource_requirements r JOIN resource_locks l
+        ON r.resource=l.resource WHERE r.project=? AND r.agent=?""",(project,agent)).fetchone(),"resource busy")
+    watermark=c.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
+    reserve(c,project,agent,correlation,task,None,watermark)
+    # A possible manually started turn, not observed READY. Survives restart.
+    c.execute("UPDATE agents SET state='WORKING',correlation=? WHERE project=? AND id=?",(correlation,project,agent))
+    c.execute("""INSERT INTO resource_locks SELECT resource,project,agent,?
+        FROM resource_requirements WHERE project=? AND agent=?""",(correlation,project,agent))
+    c.execute("INSERT INTO log(event,action) VALUES(?,?)",(correlation,"budget-manual-reserved"))
+
+
+def cancel_manual(q,c,project,agent,correlation,*,operator_confirmed_no_effect=False):
+    require(operator_confirmed_no_effect is True and setting(c,"paused")=="1","paused no-effect reconciliation required")
+    r=active(c,project,agent)
+    require(r is not None and r["event_id"] is None and r["correlation"]==correlation and not has_release(c,r),"manual reservation mismatch")
+    changed=c.execute("""UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?
+        AND state='WORKING' AND correlation=?""",(project,agent,correlation))
+    require(changed.rowcount==1,"manual agent state changed")
+    q.release_resources(c,project,agent,correlation)
+    c.execute("UPDATE cc_turn_reservations SET phase='NOT_SENT' WHERE id=?",(r["id"],))
+    c.execute("INSERT INTO log(event,action) VALUES(?,?)",(correlation,"budget-manual-not-sent"))
+
+
+def status(c):
+    n=counts(c)
+    return {"enabled":bool(cap(c)),"cap":cap(c),"active":sum(n.values()),"roles":n,
+            "consistent":not cap(c) or consistent(c),"service_limit_latched":latched(c),
+            "reservations":[dict(row) for row in c.execute("""SELECT project,agent,role,correlation,task,event_id
+                FROM cc_turn_reservations WHERE phase='ACTIVE' ORDER BY id""")]}

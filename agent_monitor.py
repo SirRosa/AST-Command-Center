@@ -233,6 +233,8 @@ class Monitor:
                     or row["recipient"] != target.agent or claim["url"] != target.url
                     or claim["project"] != target.project):
                 return False
+            if not budget.valid_claim(c,target.project,target.agent,row["id"]):
+                return False
             local = "local_resume" in row.keys() and row["local_resume"] == 1
             if (claim.get("local_resume") is True) != local:
                 return False

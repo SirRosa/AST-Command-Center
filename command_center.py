@@ -2,6 +2,7 @@
 import argparse, contextlib, hashlib, json, os, re, secrets, sqlite3, subprocess, threading, time
 from pathlib import Path, PurePosixPath
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import turn_budget as budget
 
 HOME = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "AST-Command-Center"
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
@@ -66,6 +67,7 @@ class Queue:
             if "local_resume" not in columns:
                 c.execute("ALTER TABLE events ADD COLUMN local_resume INTEGER NOT NULL DEFAULT 0")
             c.execute("CREATE TABLE IF NOT EXISTS notices(event TEXT,kind TEXT,PRIMARY KEY(event,kind))")
+            budget.init(c)
     def render_prompt(self,e):
         """One canonical renderer for claim and exact authorization readback."""
         return prompt(e,reference_format=self._reference_format)
@@ -100,7 +102,35 @@ class Queue:
                 return
             c.execute("INSERT INTO agents VALUES(?,?,?,'IDLE',NULL)",(project,agent,url))
     def pause(self,paused):
-        with self.db() as c: c.execute("UPDATE settings SET value=? WHERE key='paused'",("1" if paused else "0",))
+        with self.db() as c:
+            require(paused or not budget.latched(c),"service limit latched; explicit clear required")
+            c.execute("UPDATE settings SET value=? WHERE key='paused'",("1" if paused else "0",))
+    def record_service_limit(self):
+        with self.db() as c:
+            c.execute("UPDATE settings SET value='1' WHERE key IN ('paused','service_limit_latched')")
+            c.execute("INSERT INTO log(event,action) VALUES(NULL,'service-limit-latched')")
+    def clear_service_limit(self,*,operator_confirmed=False):
+        require(operator_confirmed is True,"operator must independently confirm service restriction ended")
+        with self.db() as c:
+            require(budget.latched(c),"service limit is not latched")
+            c.execute("UPDATE settings SET value='0' WHERE key='service_limit_latched'")
+            # Remain paused: clearing is not permission to send.
+    def enable_turn_budget(self,maximum=6):
+        with self.db() as c: budget.enable(c,maximum)
+    def set_turn_role(self,project,agent,role):
+        with self.db() as c: budget.set_role(c,project,agent,role)
+    def turn_budget_status(self):
+        with self.db() as c: return budget.status(c)
+    def confirm_turn_end(self,project,agent,correlation,*,operator_confirmed_inactive=False):
+        with self.db() as c:
+            budget.confirm_end(c,project,agent,correlation,operator_confirmed_inactive=operator_confirmed_inactive)
+    def reserve_manual_turn(self,project,agent,task,correlation,*,operator_confirmed=False):
+        require(all(isinstance(x,str) and ID.fullmatch(x) for x in (project,agent,task,correlation)),"invalid manual turn identity")
+        with self.db() as c:
+            budget.reserve_manual(self,c,project,agent,task,correlation,operator_confirmed=operator_confirmed)
+    def cancel_manual_turn(self,project,agent,correlation,*,operator_confirmed_no_effect=False):
+        with self.db() as c:
+            budget.cancel_manual(self,c,project,agent,correlation,operator_confirmed_no_effect=operator_confirmed_no_effect)
     def pause_project(self,project,paused):
         require(isinstance(project,str) and ID.fullmatch(project),"invalid project")
         with self.db() as c:
@@ -141,7 +171,8 @@ class Queue:
             if enabled(c,e["project_id"]):
                 unique_correlation(c,e)
                 turn=release_target(c,e,receipt,proof[1].attempt)
-        if receipt is None and released is not None and sender["state"]=="WORKING" and sender["correlation"]==released:
+        if (receipt is None and released is not None and sender["state"]=="WORKING"
+                and sender["correlation"]==released and budget.allow_legacy_release(c,e)):
             c.execute("UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?",(e["project_id"],e["sender"]))
             self.release_resources(c,e["project_id"],e["sender"],released)
         state="BLOCKED" if e["requires_user"] or e["type"]=="BLOCKED" else "RECORDED" if e["schema_version"]==2 and e["type"]=="TURN_RELEASED" else "QUEUED"
@@ -165,7 +196,7 @@ class Queue:
               resume_observation=None,resume_lifecycle_clear=False,resume_max_age=5.0,_fixture_turn=False):
         require(not _fixture_turn or (fixture is True and event_id is not None and available is not None and len(available)==1),"explicit targeted fixture turn required")
         with self.db() as c:
-            if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1": return None
+            if budget.paused(c): return None
             if max_deliveries is not None:
                 require(type(max_deliveries) is int and max_deliveries>0,"invalid delivery cap")
                 if c.execute("SELECT COUNT(*) FROM events WHERE state IN ('DELIVERED','DISPATCHING','UNCERTAIN')").fetchone()[0]>=max_deliveries:return None
@@ -188,11 +219,16 @@ class Queue:
                 if candidate["local_resume"]:
                     from cc_requests import resume_claim_allowed
                     if not resume_claim_allowed(c,candidate,fixture,resume_observation,resume_lifecycle_clear,resume_max_age):continue
+                body=json.loads(candidate["body"])
+                if budget.cap(c) and (body.get("schema_version")!=2 or not budget.can_reserve(
+                        c,candidate["project"],candidate["recipient"],body["correlation_id"],candidate["id"])):
+                    continue
                 row=candidate;break
             # Targeted manual claim must not silently reserve a different event or skip an earlier eligible event for this agent.
             if row is None or (event_id is not None and row["id"]!=event_id):return None
             e=json.loads(row["body"]); lease=secrets.token_hex(24)
             watermark=c.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
+            budget.reserve(c,row["project"],row["recipient"],e["correlation_id"],e["task_id"],row["id"],watermark)
             attempt=None
             if _fixture_turn:
                 from generation_turns import record_claim
@@ -209,6 +245,8 @@ class Queue:
             return job
     def released_after_claim(self,c,row):
         if row["claim_seq"] is None:return False
+        guarded=budget.release_after_claim(c,row)
+        if guarded is not None:return guarded
         sent=json.loads(row["body"])
         for later in c.execute("SELECT body FROM events WHERE project=? AND seq>?",(row["project"],row["claim_seq"])):
             release=json.loads(later["body"])
@@ -225,11 +263,15 @@ class Queue:
             if managed(c,row["project"]):
                 require(_fixture_attempt is not None,"managed finish requires explicit fixture attempt")
                 from generation_turns import settle
-                return settle(self,c,row,_fixture_attempt,outcome)
+                result=settle(self,c,row,_fixture_attempt,outcome)
+                if outcome=="NOT_SENT":budget.after_not_sent(c,row)
+                return result
             require(_fixture_attempt is None,"fixture attempt cannot settle legacy event")
             if row["local_resume"]:
                 from cc_requests import finish_resume
-                return finish_resume(self,c,row,outcome,reason)
+                result=finish_resume(self,c,row,outcome,reason)
+                if outcome=="NOT_SENT":budget.after_not_sent(c,row)
+                return result
             state={"SENT":"DELIVERED","NOT_SENT":"QUEUED","UNCERTAIN":"UNCERTAIN"}[outcome]
             astate={"SENT":"WORKING","NOT_SENT":"IDLE","UNCERTAIN":"UNCERTAIN"}[outcome]
             released=self.released_after_claim(c,row)
@@ -240,6 +282,7 @@ class Queue:
             if astate=="IDLE":
                 self.release_resources(c,row["project"],row["recipient"],json.loads(row["body"])["correlation_id"])
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,outcome+(":"+reason if reason else "")))
+            if outcome=="NOT_SENT":budget.after_not_sent(c,row)
     def reconcile(self,event,outcome,*,_fixture_attempt=None):
         require(outcome in {"SENT","NOT_SENT"},"invalid reconciliation")
         with self.db() as c:
@@ -252,11 +295,15 @@ class Queue:
             if managed(c,r["project"]):
                 require(_fixture_attempt is not None,"managed reconcile requires explicit fixture attempt")
                 from generation_turns import settle
-                return settle(self,c,r,_fixture_attempt,outcome,reconciled=True)
+                result=settle(self,c,r,_fixture_attempt,outcome,reconciled=True)
+                if outcome=="NOT_SENT":budget.after_not_sent(c,r)
+                return result
             require(_fixture_attempt is None,"fixture attempt cannot settle legacy event")
             if r["local_resume"]:
                 from cc_requests import reconcile_resume
-                return reconcile_resume(self,c,r,outcome)
+                result=reconcile_resume(self,c,r,outcome)
+                if outcome=="NOT_SENT":budget.after_not_sent(c,r)
+                return result
             released=self.released_after_claim(c,r)
             require(not (outcome=="NOT_SENT" and released),"matching release already received; resolve as SENT after verification")
             state,astate=("DELIVERED","IDLE" if released else "WORKING") if outcome=="SENT" else ("QUEUED","IDLE")
@@ -265,6 +312,7 @@ class Queue:
             if astate=="IDLE":
                 self.release_resources(c,r["project"],r["recipient"],json.loads(r["body"])["correlation_id"])
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(event,"manual-reconcile:"+outcome))
+            if outcome=="NOT_SENT":budget.after_not_sent(c,r)
     def pending_notices(self,include_reports=False):
         with self.db() as c:
             result=[]
@@ -401,6 +449,15 @@ def main():
     s=p.add_subparsers(dest="cmd",required=True)
     s.add_parser("init");s.add_parser("status");s.add_parser("pause");s.add_parser("resume")
     s.add_parser("manual-next")
+    s.add_parser("budget-status")
+    pp=s.add_parser("budget-enable");pp.add_argument("--max-active",type=int,default=6)
+    pp=s.add_parser("budget-role");pp.add_argument("project");pp.add_argument("agent");pp.add_argument("role",choices=list(budget.LIMITS))
+    s.add_parser("service-limit")
+    pp=s.add_parser("service-clear");pp.add_argument("--confirmed",action="store_true")
+    for cmd in ("budget-confirm-end","budget-manual-cancel","budget-manual-start"):
+        pp=s.add_parser(cmd);pp.add_argument("project");pp.add_argument("agent");pp.add_argument("correlation")
+        if cmd=="budget-manual-start":pp.add_argument("task")
+        pp.add_argument("--confirmed",action="store_true")
     s.add_parser("poll-once")
     for cmd in ("pause-project","resume-project"):
         pp=s.add_parser(cmd);pp.add_argument("project")
@@ -419,6 +476,14 @@ def main():
     if args.cmd in ("pause","resume"):q.pause(args.cmd=="pause");return
     if args.cmd in ("pause-project","resume-project"):q.pause_project(args.project,args.cmd=="pause-project");return
     if args.cmd=="require-resource":q.require_resource(args.project,args.agent,args.resource);return
+    if args.cmd=="budget-status":print(json.dumps(q.turn_budget_status(),indent=2));return
+    if args.cmd=="budget-enable":q.enable_turn_budget(args.max_active);return
+    if args.cmd=="budget-role":q.set_turn_role(args.project,args.agent,args.role);return
+    if args.cmd=="service-limit":q.record_service_limit();return
+    if args.cmd=="service-clear":q.clear_service_limit(operator_confirmed=args.confirmed);return
+    if args.cmd=="budget-confirm-end":q.confirm_turn_end(args.project,args.agent,args.correlation,operator_confirmed_inactive=args.confirmed);return
+    if args.cmd=="budget-manual-start":q.reserve_manual_turn(args.project,args.agent,args.task,args.correlation,operator_confirmed=args.confirmed);return
+    if args.cmd=="budget-manual-cancel":q.cancel_manual_turn(args.project,args.agent,args.correlation,operator_confirmed_no_effect=args.confirmed);return
     if args.cmd=="manual-next":print(json.dumps(q.claim(False),ensure_ascii=True,indent=2));return
     if args.cmd=="manual-finish":q.finish(args.event,args.lease,args.outcome);return
     if args.cmd=="reconcile":q.reconcile(args.event,args.outcome);return
