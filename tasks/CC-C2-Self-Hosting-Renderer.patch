@@ -1,0 +1,23 @@
+diff --git a/cc_requests.py b/cc_requests.py
+--- a/cc_requests.py
++++ b/cc_requests.py
+@@ -453,7 +453,7 @@ def authorize_resume(q,claim,observation,*,lifecycle_clear=False,max_age=5.0):
+         if intent is None:
+             return False
+         a=c.execute("SELECT url FROM agents WHERE project=? AND id=?",(event["project"],event["recipient"])).fetchone()
+-        if a is None or claim.get("url")!=a["url"] or claim.get("prompt")!=prompt(json.loads(event["body"])):
++        if a is None or claim.get("url")!=a["url"] or claim.get("prompt")!=q.render_prompt(json.loads(event["body"])):
+             return False
+         if not check_resume(c,event,intent,observation,lifecycle_clear,max_age,claimed=True):
+             return False
+diff --git a/transports/cc_a2.py b/transports/cc_a2.py
+--- a/transports/cc_a2.py
++++ b/transports/cc_a2.py
+@@ -240,6 +240,6 @@ def authorize_claim(queue, job, target: Target) -> bool:
+                         agent["correlation"] == event["correlation_id"] and
+                         agent["url"] == target.url == job["url"] and
+                         job["project"] == target.project and
+-                        job["prompt"] == prompt(event) and not queue.released_after_claim(db, row))
++                        job["prompt"] == queue.render_prompt(event) and not queue.released_after_claim(db, row))
+     except Exception:
+         return False

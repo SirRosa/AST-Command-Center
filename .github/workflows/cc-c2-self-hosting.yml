@@ -1,0 +1,44 @@
+name: CC-C2 self-hosting renderer focused evidence
+on:
+  push:
+    branches: [work/cc-c2-mv3-integration]
+    paths: [tasks/CC-C2-Self-Hosting-Renderer.patch, test_c2_self_hosting_renderer.py, .github/workflows/cc-c2-self-hosting.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 866f2ddc930ca43c86c546493f6c479e7bcf32cc
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Confirm exact pinned candidate and targeted regression
+        shell: bash
+        run: |
+          cd candidate
+          echo "CANDIDATE_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "866f2ddc930ca43c86c546493f6c479e7bcf32cc"
+          cp ../test_c2_self_hosting_renderer.py .
+          set +e
+          python -B -m unittest -v test_c2_self_hosting_renderer > ../before.log 2>&1
+          rc=$?
+          set -e
+          cat ../before.log
+          test "$rc" -eq 1
+          grep -q 'AssertionError: False is not true : CANONICAL_RESUME_PROMPT_REJECTED' ../before.log
+          grep -q 'AssertionError: False is not true : CANONICAL_FIXTURE_PROMPT_REJECTED' ../before.log
+          grep -q 'FAILED (failures=2)' ../before.log
+      - name: Verify minimal patch on disposable checkout
+        shell: bash
+        run: |
+          cd candidate
+          git apply --check ../tasks/CC-C2-Self-Hosting-Renderer.patch
+          git apply ../tasks/CC-C2-Self-Hosting-Renderer.patch
+          git diff --stat
+          python -B -m unittest -v test_c2_self_hosting_renderer
