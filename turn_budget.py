@@ -59,6 +59,14 @@ def init(c):
               WHERE r.phase='ACTIVE' AND r.project=NEW.project AND r.agent=NEW.recipient
               AND r.event_id=NEW.id AND r.claim_seq=NEW.claim_seq AND r.handoff_request IS NULL)
             BEGIN SELECT RAISE(ABORT,'active event requires turn reservation'); END""")
+    # Every transition into uncertainty, including conflicting NOT_SENT,
+    # pauses in the same SQLite transaction. Existing manual/legacy mode
+    # (cap=0) and finite pilot remain unchanged.
+    for operation in ("INSERT","UPDATE OF state"):
+        suffix="insert" if operation=="INSERT" else "update"
+        c.execute(f"""CREATE TRIGGER IF NOT EXISTS cc_budget_uncertain_{suffix}
+            AFTER {operation} ON events WHEN {enabled} AND NEW.state='UNCERTAIN'
+            BEGIN UPDATE settings SET value='1' WHERE key='paused'; END""")
     for operation in ("INSERT","UPDATE OF state,correlation"):
         suffix="insert" if operation=="INSERT" else "update"
         c.execute(f"""CREATE TRIGGER IF NOT EXISTS cc_budget_agent_{suffix}
@@ -192,10 +200,14 @@ def fresh_correlation(c, project, agent, correlation, event_id):
     return True
 
 
+def has_uncertainty(c):
+    return c.execute("SELECT 1 FROM events WHERE state='UNCERTAIN' LIMIT 1").fetchone() is not None
+
+
 def can_reserve(c, project, agent, correlation, event_id):
     if not cap(c):
         return True
-    if paused(c) or not consistent(c) or not within(c) or active(c,project,agent):
+    if paused(c) or has_uncertainty(c) or not consistent(c) or not within(c) or active(c,project,agent):
         return False
     role=role_for(c,project,agent)
     if role is None:
@@ -242,7 +254,7 @@ def valid_claim(c, project, agent, event_id):
     if not cap(c):
         return True
     r=active(c,project,agent)
-    return bool(not paused(c) and consistent(c) and within(c)
+    return bool(not paused(c) and not has_uncertainty(c) and consistent(c) and within(c)
                 and r is not None and r["event_id"]==event_id)
 
 

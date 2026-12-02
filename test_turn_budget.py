@@ -139,6 +139,26 @@ class BudgetTests(unittest.TestCase):
         self.q.confirm_turn_end("P","W1","turn-"+eid,operator_confirmed_inactive=True)
         self.assertEqual(self.states()["active"],0)
 
+    def test_uncertainty_atomically_pauses_and_fences_other_project(self):
+        eid=self.enqueue("P","W1")
+        job=self.claim("P","W1",eid)
+        self.q.finish(eid,job["lease"],"UNCERTAIN","TRANSPORT_RESULT")
+        # No Monitor post-finish pause was called. The transaction itself
+        # must have closed admission for every project.
+        self.assertTrue(self.q.state()["paused"])
+        other=self.enqueue("Q","W3")
+        self.assertIsNone(self.claim("Q","W3",other))
+        self.q.pause(False)
+        self.assertIsNone(self.claim("Q","W3",other))
+        with self.assertRaises(ValueError):
+            self.q.reserve_manual_turn("Q","D2","T","manual-q",operator_confirmed=True)
+        self.q.pause(True)
+        self.q.reconcile(eid,"SENT")
+        self.assertTrue(self.q.state()["paused"])
+        self.assertEqual(self.states()["active"],1)
+        self.q.pause(False)
+        self.assertIsNotNone(self.claim("Q","W3",other))
+
     def test_restart_uncertain_and_positive_no_effect(self):
         eid=self.enqueue("P","W1")
         job=self.claim("P","W1",eid)
@@ -292,7 +312,8 @@ class BudgetTests(unittest.TestCase):
             names=[row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'cc_budget_%'")]
             for name in names:
                 self.assertIn(name,{"cc_budget_event_insert","cc_budget_event_update","cc_budget_agent_insert","cc_budget_agent_update",
-                                    "cc_budget_resource_delete","cc_budget_service_insert","cc_budget_service_update"})
+                                    "cc_budget_resource_delete","cc_budget_service_insert","cc_budget_service_update",
+                                    "cc_budget_uncertain_insert","cc_budget_uncertain_update"})
                 c.execute("DROP TRIGGER "+name)
             c.execute("DROP INDEX cc_turn_handoff_request")
             c.execute("ALTER TABLE cc_turn_reservations DROP COLUMN handoff_request")

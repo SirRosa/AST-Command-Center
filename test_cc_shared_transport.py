@@ -129,6 +129,9 @@ class SharedTransportTests(unittest.TestCase):
         self.mode="no-receipt"
         self.assertEqual(self.monitor.tick().status,"RECONCILE_REQUIRED")
         self.assertEqual(self.state("initial"),"UNCERTAIN")
+        with self.q.db() as c:
+            self.assertEqual(c.execute("SELECT detail FROM events WHERE id='initial'").fetchone()[0],
+                             "INPUT_ACTION_CONFIRMED")
         self.assertTrue(self.q.state()["paused"])
         self.assertEqual(self.q.turn_budget_status()["active"],1)
         self.assertEqual(len(self.inputs),1)
@@ -141,6 +144,9 @@ class SharedTransportTests(unittest.TestCase):
         self.mode="wrong-lease"
         self.assertEqual(self.monitor.tick().status,"RECONCILE_REQUIRED")
         self.assertEqual(self.state("initial"),"UNCERTAIN")
+        with self.q.db() as c:
+            self.assertEqual(c.execute("SELECT detail FROM events WHERE id='initial'").fetchone()[0],
+                             "INPUT_ACTION_CONFIRMED")
 
     def test_duplicate_guard_is_uncertain(self):
         self.mode="duplicate"

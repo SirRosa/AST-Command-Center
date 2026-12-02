@@ -255,4 +255,7 @@ class SharedMV3Adapter:
                 return result("SENT")
         except Exception:
             pass
-        return uncertain
+        # D2-SHARED-01: input-action evidence is independently distinct
+        # from a missing/mismatched receipt. The integrated Monitor records
+        # UNCERTAIN with this precise reason and an atomic budget pause.
+        return result("INPUT_ACTION_CONFIRMED")
