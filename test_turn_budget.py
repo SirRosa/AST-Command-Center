@@ -241,8 +241,13 @@ class BudgetTests(unittest.TestCase):
         self.q.ingest(event("no-role","P","W1","S","unassigned"),REPO)
         self.assertIsNone(self.claim("P","S","no-role"))
         eid=self.enqueue("P","W1")
+        # A stale writer's ordinary active-state write is rejected directly.
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.q.db() as c:
+                c.execute("UPDATE agents SET state='WORKING',correlation='untracked' WHERE project='Q' AND id='W3'")
+        # A deliberately inconsistent legacy resource still fences discovery.
         with self.q.db() as c:
-            c.execute("UPDATE agents SET state='WORKING',correlation='untracked' WHERE project='Q' AND id='W3'")
+            c.execute("INSERT INTO resource_locks VALUES('untracked','Q','W3','untracked')")
         self.assertFalse(self.states()["consistent"])
         self.assertIsNone(self.claim("P","W1",eid))
 
@@ -271,7 +276,9 @@ class BudgetTests(unittest.TestCase):
             c.execute("INSERT INTO resource_locks VALUES('stale','Q','W3','untracked')")
         self.assertFalse(self.states()["consistent"])
         self.assertIsNone(self.claim("P","W1",eid))
-        self.q.pause(True)
+        self.q.recover()
+        self.assertTrue(self.q.state()["paused"])
+        self.assertEqual(len(self.q.state()["resource_locks"]),1)
         with self.assertRaises(ValueError):
             self.q.enable_turn_budget(5)
 
@@ -280,6 +287,13 @@ class BudgetTests(unittest.TestCase):
         # Reconstruct the prior schema version in the isolated fixture,
         # preserving the actual reservation, then race two schema openings.
         with self.q.db() as c:
+            # Drop only the new fixture triggers referring to the new field
+            # to reconstruct the exact older schema. Not a real DB operation.
+            names=[row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'cc_budget_%'")]
+            for name in names:
+                self.assertIn(name,{"cc_budget_event_insert","cc_budget_event_update","cc_budget_agent_insert","cc_budget_agent_update",
+                                    "cc_budget_resource_delete","cc_budget_service_insert","cc_budget_service_update"})
+                c.execute("DROP TRIGGER "+name)
             c.execute("DROP INDEX cc_turn_handoff_request")
             c.execute("ALTER TABLE cc_turn_reservations DROP COLUMN handoff_request")
         barrier=threading.Barrier(2)
@@ -294,6 +308,33 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(status["active"],1)
             self.assertEqual(status["reservations"][0]["correlation"],"prior")
             self.assertIsNone(status["reservations"][0]["handoff_request"])
+
+    def test_stale_writer_cannot_create_unbudgeted_dispatch_or_clear_service_pause(self):
+        eid=self.enqueue("P","W1")
+        with self.assertRaisesRegex(sqlite3.IntegrityError,"active event requires"):
+            with self.q.db() as c:
+                c.execute("UPDATE events SET state='DISPATCHING',lease='stale',claim_seq=1 WHERE id=?",(eid,))
+        self.assertEqual(next(x for x in self.q.state()["events"] if x["id"]==eid)["state"],"QUEUED")
+        self.assertEqual(self.states()["active"],0)
+        self.q.record_service_limit()
+        with self.assertRaisesRegex(sqlite3.IntegrityError,"service limit latched"):
+            with self.q.db() as c:
+                c.execute("UPDATE settings SET value='0' WHERE key='paused'")
+        self.assertTrue(self.q.state()["paused"])
+        self.assertTrue(self.states()["service_limit_latched"])
+
+    def test_old_release_cannot_drop_resource_while_reservation_active(self):
+        self.q.pause(True)
+        self.q.require_resource("P","W1","UE")
+        self.q.pause(False)
+        eid,corr=self.start("P","W1")
+        self.end("P","W1",corr,confirm=False)
+        with self.assertRaisesRegex(sqlite3.IntegrityError,"resource still reserved"):
+            with self.q.db() as c:
+                c.execute("DELETE FROM resource_locks WHERE project='P' AND agent='W1'")
+        self.assertEqual(len(self.q.state()["resource_locks"]),1)
+        self.q.confirm_turn_end("P","W1",corr,operator_confirmed_inactive=True)
+        self.assertEqual(self.q.state()["resource_locks"],[])
 
     def test_resume_uses_same_reservation_and_waits_for_confirmed_end(self):
         eid,corr=self.start("P","W1")

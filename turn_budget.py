@@ -39,6 +39,41 @@ def init(c):
         ON cc_turn_reservations(project,agent) WHERE phase='ACTIVE'""")
     c.execute("""CREATE INDEX IF NOT EXISTS cc_turn_history
         ON cc_turn_reservations(project,agent,correlation)""")
+    # Compatibility fences, not a security boundary against the OS owner.
+    # Older ordinary Queue writers do not know about reservations/latches.
+    # Reject their unbudgeted claim before commit, not only on the next read.
+    enabled="COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='turn_budget_cap'),0)>0"
+    for operation in ("INSERT","UPDATE OF state,lease,claim_seq"):
+        suffix="insert" if operation=="INSERT" else "update"
+        c.execute(f"""CREATE TRIGGER IF NOT EXISTS cc_budget_event_{suffix}
+            BEFORE {operation} ON events WHEN {enabled}
+            AND NEW.state IN ('DISPATCHING','UNCERTAIN')
+            AND NOT EXISTS (SELECT 1 FROM cc_turn_reservations r
+              WHERE r.phase='ACTIVE' AND r.project=NEW.project AND r.agent=NEW.recipient
+              AND r.event_id=NEW.id AND r.claim_seq=NEW.claim_seq AND r.handoff_request IS NULL)
+            BEGIN SELECT RAISE(ABORT,'active event requires turn reservation'); END""")
+    for operation in ("INSERT","UPDATE OF state,correlation"):
+        suffix="insert" if operation=="INSERT" else "update"
+        c.execute(f"""CREATE TRIGGER IF NOT EXISTS cc_budget_agent_{suffix}
+            BEFORE {operation} ON agents WHEN {enabled}
+            AND (NEW.state!='IDLE' OR NEW.correlation IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM cc_turn_reservations r
+              WHERE r.phase='ACTIVE' AND r.project=NEW.project AND r.agent=NEW.id
+              AND r.correlation=NEW.correlation AND r.handoff_request IS NULL)
+            BEGIN SELECT RAISE(ABORT,'active agent requires turn reservation'); END""")
+    c.execute(f"""CREATE TRIGGER IF NOT EXISTS cc_budget_resource_delete
+        BEFORE DELETE ON resource_locks WHEN {enabled}
+        AND EXISTS (SELECT 1 FROM cc_turn_reservations r
+          WHERE r.phase='ACTIVE' AND r.project=OLD.project AND r.agent=OLD.agent
+          AND r.correlation=OLD.correlation)
+        BEGIN SELECT RAISE(ABORT,'resource still reserved'); END""")
+    for operation in ("INSERT","UPDATE OF value"):
+        suffix="insert" if operation=="INSERT" else "update"
+        c.execute(f"""CREATE TRIGGER IF NOT EXISTS cc_budget_service_{suffix}
+            BEFORE {operation} ON settings
+            WHEN NEW.key='paused' AND NEW.value='0'
+            AND (SELECT value FROM settings WHERE key='service_limit_latched')='1'
+            BEGIN SELECT RAISE(ABORT,'service limit latched'); END""")
 
 
 def cap(c):

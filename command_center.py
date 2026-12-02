@@ -90,6 +90,12 @@ class Queue:
     def recover(self):
         from generation_turns import recover
         with self.db() as c:
+            if budget.cap(c) and not budget.consistent(c):
+                # Unknown legacy/external state must be reconciled, not
+                # rewritten to a misleading IDLE or new deliverable event.
+                c.execute("UPDATE settings SET value='1' WHERE key='paused'")
+                c.execute("INSERT INTO log(event,action) VALUES(NULL,'budget-recovery-inconsistent')")
+                return
             recover(self,c)
             c.execute("UPDATE agents SET state='UNCERTAIN' WHERE state='DISPATCHING'")
             c.execute("UPDATE events SET state='UNCERTAIN',detail='dispatcher restarted during delivery' WHERE state='DISPATCHING'")

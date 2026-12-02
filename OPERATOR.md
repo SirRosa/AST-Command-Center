@@ -35,7 +35,11 @@ Nowy strażnik działa w tej samej bazie Queue; nie jest drugim dispatcherem.
 Nie zmienia istniejącej instalacji V017 ani nie uruchamia żadnej rozmowy.
 Przed przyszłym autonomicznym pilotażem wymagany jest jego odbiór i
 wyłączny aktualny checkout wszystkich klientów bazy. Nie mieszaj starego
-kodu z bazą, na której włączono strażnik. Domyślne legacy/manual-only pozostaje
+kodu z bazą, na której włączono strażnik. Dodatkowe transakcyjne blokady
+SQLite odrzucają zwykły claim starszego kodu bez rezerwacji, usunięcie
+wciąż zajętego zasobu oraz wznowienie przy zatrzaśniętym ograniczeniu
+usługi. Nie zastępują wyłączności procesu i nie stanowią bariery wobec
+uprawnionego właściciela pliku bazy. Domyślne legacy/manual-only pozostaje
 niezmienione; nie uznawaj wyłączonego strażnika za gotowość autonomiczną.
 
 Panel ma teraz sekcję „Budżet tur”, działającą na jego istniejącej bazie
