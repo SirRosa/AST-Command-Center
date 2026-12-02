@@ -129,6 +129,13 @@ if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("root",type=Path);s=p.add_subparsers(dest="action",required=True)
     a=s.add_parser("setup");a.add_argument("local_routes",type=Path)
     a=s.add_parser("run");a.add_argument("installation",type=Path);a.add_argument("event",type=Path);a.add_argument("--prior-receipt",type=Path)
+    a=s.add_parser("review",help="read-only completion diagnostic; trusted head required")
+    a.add_argument("checkout",type=Path);a.add_argument("trusted_head");a.add_argument("event_id");a.add_argument("pins",nargs=5)
     v=p.parse_args()
     if v.action=="setup":setup(v.root,v.local_routes)
+    elif v.action=="review":
+        from transports.mv3_passive.completion_pin_reader import review_pinned_completion
+        result=review_pinned_completion(v.checkout,v.trusted_head,v.root/"queue.sqlite3",v.event_id,v.pins)
+        print(json.dumps(result),flush=True)
+        raise SystemExit(0 if result["status"]=="DIAGNOSTIC_EVIDENCE_CONSISTENT" else 2)
     else:run(v.root,v.installation,v.event,v.prior_receipt)

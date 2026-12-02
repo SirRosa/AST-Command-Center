@@ -117,3 +117,35 @@ def collect_completion_review_inputs(checkout, trusted_head, database, event_id,
     if snapshot["status"] != "SNAPSHOT_OBSERVED":
         return {"status": "REVIEW_REQUIRED", "reason": snapshot["reason"]}
     return {"status": "REVIEW_INPUTS_OBSERVED", "chain": read["chain"], "snapshotResult": snapshot}
+
+
+def review_pinned_completion(checkout, trusted_head, database, event_id, pins):
+    """Run the existing data-only diagnostic; never authorize close or send."""
+    observed = collect_completion_review_inputs(checkout, trusted_head, database, event_id, pins)
+    if observed["status"] != "REVIEW_INPUTS_OBSERVED":
+        return observed
+    # Fixed local program; no shell, user-supplied executable, service access
+    # or untrusted code evaluation. Pass observations as JSON on stdin.
+    program = """const fs=require('node:fs');
+const {reviewCompletion}=require('./completion_review.cjs');
+const input=JSON.parse(fs.readFileSync(0,'utf8'));
+process.stdout.write(JSON.stringify(reviewCompletion(input.chain,input.snapshotResult)));"""
+    try:
+        proc = subprocess.run(["node", "-e", program], cwd=Path(__file__).resolve().parent,
+                              input=json.dumps(observed), capture_output=True,
+                              text=True, timeout=10, check=True)
+        result = json.loads(proc.stdout, object_pairs_hook=unique_pairs)
+        if not isinstance(result, dict):
+            raise ValueError("REVIEW_OUTPUT")
+        if result.get("status") == "DIAGNOSTIC_EVIDENCE_CONSISTENT":
+            expected = {"status": "DIAGNOSTIC_EVIDENCE_CONSISTENT", "event_id": event_id,
+                        "event_commit": pins[1], "receipt_commit": pins[2], "release_commit": pins[4]}
+            if result == expected:
+                return result
+        elif (set(result) == {"status", "stage", "reason"} and result.get("status") == "REVIEW_REQUIRED"
+              and result.get("stage") in ("CHAIN", "SNAPSHOT", "QUEUE", "JOIN")
+              and isinstance(result.get("reason"), str) and re.fullmatch(r"[A-Z_]{1,80}", result["reason"])):
+            return result
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        pass
+    return {"status": "REVIEW_REQUIRED", "reason": "DIAGNOSTIC_UNVERIFIED"}

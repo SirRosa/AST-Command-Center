@@ -1,11 +1,13 @@
 """Disposable local Git fixtures only; no actual repository, network or browser."""
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from transports.mv3_passive.completion_pin_reader import read_pinned_completion, REPO
+from command_center import Queue
+from transports.mv3_passive.completion_pin_reader import read_pinned_completion, review_pinned_completion, REPO
 
 PROJECT = "CC-DYNAMIC-AB-V017"
 PREFIX = "tests/cc-dynamic-ab-v017/"
@@ -57,6 +59,58 @@ class PinReaderTests(unittest.TestCase):
 
     def read(self, head=None, pins=None, event_id="v017-ab"):
         return read_pinned_completion(self.root, head or self.head, event_id, pins or self.pins)
+
+    def fixture_queue(self, reconcile=True, include_release=True):
+        # Existing Queue implementation, isolated fixture URLs and simulated
+        # settlement. No adapter, browser, server or actual send.
+        q=Queue(self.root/"queue.sqlite3",reference_format="plain")
+        for agent in ("CONTROL","A","B"):
+            q.register(PROJECT,agent,"http://127.0.0.1:8765/fixture/"+agent.lower(),fixture=True)
+        e=json.loads(git(self.root,"show",self.pins[1]+":"+PREFIX+"event-ab.json"))
+        release=json.loads(git(self.root,"show",self.pins[4]+":"+PREFIX+"event-ba.json"))
+        q.ingest(e,REPO)
+        q.pause(False)
+        job=q.claim(fixture=True,event_id="v017-ab")
+        self.assertIsNotNone(job)
+        q.finish(job["event_id"],job["lease"],"UNCERTAIN")
+        q.pause(True)
+        if include_release:
+            q.ingest(release,REPO)
+        if reconcile:
+            q.reconcile("v017-ab","SENT")
+        return q
+
+    def review(self, q):
+        return review_pinned_completion(self.root,self.head,q.path,"v017-ab",self.pins)
+
+    def test_diagnostic_joins_existing_queue_and_pins(self):
+        q=self.fixture_queue()
+        before=q.path.read_bytes()
+        result=self.review(q)
+        self.assertEqual(result,dict(status="DIAGNOSTIC_EVIDENCE_CONSISTENT",event_id="v017-ab",
+                                    event_commit=self.pins[1],receipt_commit=self.pins[2],release_commit=self.pins[4]))
+        self.assertEqual(q.path.read_bytes(),before)
+        self.assertEqual(git(self.root,"rev-parse","HEAD"),self.head)
+
+    def test_diagnostic_rejects_uncertain_queue(self):
+        q=self.fixture_queue(reconcile=False)
+        before=q.path.read_bytes()
+        self.assertEqual(self.review(q),dict(status="REVIEW_REQUIRED",stage="QUEUE",reason="DELIVERY_UNRECONCILED"))
+        self.assertEqual(q.path.read_bytes(),before)
+
+    def test_diagnostic_missing_release(self):
+        q=self.fixture_queue(reconcile=False,include_release=False)
+        self.assertEqual(self.review(q),dict(status="REVIEW_REQUIRED",reason="SNAPSHOT_INCOMPLETE"))
+
+    def test_existing_controller_review_cli(self):
+        q=self.fixture_queue()
+        before=q.path.read_bytes()
+        controller=Path(__file__).with_name("run_samewindow.py")
+        proc=subprocess.run([sys.executable,str(controller),str(self.root),"review",str(self.root),
+                             self.head,"v017-ab",*self.pins],capture_output=True,text=True,timeout=20)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["status"],"DIAGNOSTIC_EVIDENCE_CONSISTENT")
+        self.assertEqual(q.path.read_bytes(),before)
 
     def test_exact_pinned_read_without_changes(self):
         before=git(self.root,"status","--porcelain")
