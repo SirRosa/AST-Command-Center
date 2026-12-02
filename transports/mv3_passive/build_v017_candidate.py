@@ -17,7 +17,7 @@ PAYLOAD = {
     "manifest.json": "cbf8120e96bdfc7708dd144e6ce502e5b37cc942",
     "worker.js": "faecbfa0e39a8146389b737ae57f56b3dd1e2442",
     "transport.js": "5201bdd66f0cbb7c6abcf6f909fee66bf0d9df28",
-    "temporary_tabs.js": "e327ffd02274ee3343c46e001d1438b6eea2872b",
+    "temporary_tabs.js": "35bc7b886112356bffc2c32ae10ab5e7d0e4026c",
 }
 V016 = {
     "manifest.json": "95d95c6a7c0f75eff63d996fe0c3fa0167bda0e9",

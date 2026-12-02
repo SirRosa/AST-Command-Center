@@ -13,6 +13,22 @@ const TEMP_KEY="ccTemporaryOwnerV017", LOST_KEY="ccTemporaryLostV017", SEEN_KEY=
 const lostInMemory=new Set();
 const hex40=x=>typeof x==="string"&&/^[a-f0-9]{40}$/.test(x)&&!/^0+$/.test(x);
 let pendingRemoval=null;
+// Chrome documents both the removal promise and the native event, but does
+// not promise their relative delivery order. Keep the same one-shot removal
+// and exact event evidence; allow a brief bounded wait for the late event.
+function recordNativeRemoval(removal,id,info){
+ if(!removal||id!==removal.tabId||info?.windowId!==removal.windowId||info.isWindowClosing!==false)return false;
+ removal.confirmed=true;
+ removal.notify?.();
+ return true;
+}
+function waitNativeRemoval(removal,timeoutMs=2000){
+ if(removal.confirmed)return Promise.resolve(true);
+ return new Promise(resolve=>{
+  const timer=setTimeout(()=>{removal.notify=null;resolve(false);},timeoutMs);
+  removal.notify=()=>{clearTimeout(timer);removal.notify=null;resolve(true);};
+ });
+}
 async function tempRead(k){return (await chrome.storage.session.get(k))[k];}
 async function tempWrite(k,v){await chrome.storage.session.set({[k]:v});}
 function dynamicOffer(o,allowlist){
@@ -40,7 +56,7 @@ function registerTemporaryListeners(){
  chrome.tabs.onAttached.addListener(id=>{void rememberLost(id);});
  chrome.tabs.onReplaced.addListener((_added,removed)=>{void rememberLost(removed);});
  chrome.tabs.onRemoved.addListener((id,info)=>{
-  if(pendingRemoval&&id===pendingRemoval.tabId&&info?.windowId===pendingRemoval.windowId&&info.isWindowClosing===false)pendingRemoval.confirmed=true;
+  recordNativeRemoval(pendingRemoval,id,info);
   void rememberLost(id);
  });
  chrome.tabs.onUpdated.addListener((id,change)=>{
@@ -154,7 +170,7 @@ async function closeTemporary(owner,proof,origin,allowlist){
   pendingRemoval={tabId:owner.tabId,windowId:owner.windowId,confirmed:false};
   removalRequested=true;
   await chrome.tabs.remove(owner.tabId);
-  if(!pendingRemoval.confirmed)return "TEMP_CLOSE_UNVERIFIED";
+  if(!await waitNativeRemoval(pendingRemoval))return "TEMP_CLOSE_UNVERIFIED";
   await tempWrite(TEMP_KEY,{...owner,state:"CLOSED_PENDING_ACK"});
   // Native removal proves only our own tab was removed. Do not claim a
   // completed temporary cycle if another registered tab is now present.
