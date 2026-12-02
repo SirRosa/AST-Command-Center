@@ -28,3 +28,5 @@ jobs:
         run: node --test transports/mv3_passive/test_completion_chain.cjs transports/mv3_passive/test_completion_audit.cjs transports/mv3_passive/test_completion_review.cjs
       - name: Read-only SQLite fixture
         run: python -B -m unittest -v transports.mv3_passive.test_completion_snapshot
+      - name: Pinned Git evidence read-only fixtures
+        run: python -B -m unittest -v transports.mv3_passive.test_completion_pin_reader
