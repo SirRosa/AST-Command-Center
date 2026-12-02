@@ -146,7 +146,8 @@ class Monitor:
                  fixture: bool = False, max_age: float = 5.0,
                  max_deliveries: int | None = None, clock=time.monotonic,
                  resume_hooks: ResumeHooks | None = None,
-                 fixture_turn_end: Callable[[Target, str, str, str], FixtureTurnEnd | None] | None = None):
+                 fixture_turn_end: Callable[[Target, str, str, str], FixtureTurnEnd | None] | None = None,
+                 stop_event: threading.Event | None = None):
         if not math.isfinite(max_age) or max_age <= 0:
             raise ValueError("invalid observation age")
         if max_deliveries is not None and (type(max_deliveries) is not int or max_deliveries <= 0):
@@ -163,6 +164,12 @@ class Monitor:
             raise ValueError("trusted fixture turn-end observer requires guarded fixture monitor")
         self.fixture_turn_end = fixture_turn_end
         self._tick_lock = threading.Lock()
+        if stop_event is not None and not isinstance(stop_event,threading.Event):
+            raise ValueError("invalid runtime stop event")
+        self.stop_event=stop_event
+
+    def _stopping(self):
+        return self.stop_event is not None and self.stop_event.is_set()
 
     def _settle_fixture_ends(self):
         # No evidence source is enabled by default. Observation happens
@@ -179,6 +186,8 @@ class Monitor:
                 return Tick("RECONCILE_REQUIRED")
             expected=budget.fixture_completed(c)
         for e in expected:
+            if self._stopping():
+                return Tick("STOPPED")
             target=Target(e["project"],e["agent"],e["url"])
             started=time.monotonic()
             try:
@@ -262,6 +271,8 @@ class Monitor:
                 return
         seen = set()
         for target in self.resume_hooks.targets(self.queue):
+            if self._stopping():
+                return
             if not isinstance(target, Target) or target in seen:
                 continue
             seen.add(target)
@@ -284,6 +295,8 @@ class Monitor:
                 self.resume_hooks.promote(self.queue, obs)
 
     def _lease_valid(self, claim, target):
+        if self._stopping():
+            return False
         with self.queue.db() as c:
             if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0] != "0":
                 return False
@@ -328,6 +341,8 @@ class Monitor:
         return Tick(state["state"], claim["event_id"])
 
     def _dispatch(self, claim, target, first):
+        if self._stopping():
+            return self._finish(claim, "NOT_SENT", "STATE_CHANGED")
         second, started = self._observe(target)
         if (second is None or second.generation != first.generation
                 or not self._lease_valid(claim, target)
@@ -343,7 +358,7 @@ class Monitor:
                 duplicate_guard = True
                 return False
             called = True
-            if not self._ready(second, target, started):
+            if self._stopping() or not self._ready(second, target, started):
                 return False
             # A fresh probe at the effect boundary, not a cached READY.
             final, final_started = self._observe(target)
@@ -358,7 +373,8 @@ class Monitor:
                 except Exception:
                     return False
             authorized = (self._lease_valid(claim, target)
-                          and self._ready(final, target, final_started))
+                          and self._ready(final, target, final_started)
+                          and not self._stopping())
             return authorized
 
         try:
@@ -390,6 +406,8 @@ class Monitor:
             self._tick_lock.release()
 
     def _tick(self):
+        if self._stopping():
+            return Tick("STOPPED")
         if not self.fixture or self.adapter is None:
             return Tick("MANUAL_ONLY")
         try:
@@ -403,9 +421,13 @@ class Monitor:
         if candidates is None:
             return Tick("PAUSED")
         for event_id, target in candidates:
+            if self._stopping():
+                return Tick("STOPPED")
             first, started = self._observe(target)
             if first is None or not self._ready(first, target, started):
                 continue
+            if self._stopping():
+                return Tick("STOPPED")
             if self.resume_hooks is None:
                 claim = self.queue.claim(fixture=True, available={target.url},
                                          max_deliveries=self.max_deliveries, event_id=event_id)

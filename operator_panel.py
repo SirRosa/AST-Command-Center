@@ -67,7 +67,7 @@ class Operator:
             fixture_adapter=SharedMV3Adapter(self.q,fixture_only=True,**fixture_sources)
         self.dispatcher = Monitor(self.q, fixture_adapter, fixture=injected,
             resume_hooks=QueueResumeHooks(fixture_lifecycle_clear) if injected else None,
-            fixture_turn_end=fixture_turn_end)
+            fixture_turn_end=fixture_turn_end,stop_event=self.stop)
         self._fixture_dispatch=injected
         self._runtime_lock=threading.Lock()
         self._runtime_thread=None

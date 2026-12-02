@@ -465,3 +465,30 @@ class SelfHostingMonitorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Operator(self.home,fixture_sources=sources,fixture_turn_end=self.adapter.ended,
                      fixture_lifecycle_clear=lambda obs:True)
+
+
+    def test_operator_stop_fences_pending_authorization_and_releases_only_no_effect(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        with exclusive_home(self.home):
+            op=Operator(self.home,fixture=True,fixture_adapter=self.adapter,
+                        fixture_turn_end=self.adapter.ended,fixture_lifecycle_clear=lambda obs:True)
+            entered=threading.Event()
+            refused=threading.Event()
+            def stop_before_effect(claim,obs,authorize):
+                entered.set()
+                op.stop.set()
+                if not authorize():
+                    refused.set()
+                    return Delivery(obs.target,obs.generation,"NOT_SENT",True,claim["event_id"],claim["lease"])
+                raise AssertionError("stop request failed to fence authorization")
+            self.adapter.deliver=stop_before_effect
+            with patch.object(op,"poll_all"):
+                with op.running():
+                    op.q.pause(False)
+                    self.assertTrue(entered.wait(5))
+                    self.assertTrue(refused.wait(5))
+                self.assertFalse(op._runtime_thread.is_alive())
+                self.assertTrue(op.q.state()["paused"])
+                self.assertEqual(op.q.state()["events"][0]["state"],"QUEUED")
+                self.assertEqual(op.q.turn_budget_status()["active"],0)
+        self.assertEqual(self.adapter.deliveries,[])
