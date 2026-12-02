@@ -34,6 +34,7 @@ class TemporaryControllerIntegration(unittest.TestCase):
             git(checkout,"config","user.name","V017 Fixture")
             git(checkout,"config","user.email","fixture@example.invalid")
             git(checkout,"remote","add","origin","https://github.com/"+REPO)
+            git(checkout,"commit","--allow-empty","-qm","fixture baseline")
 
             def add(name,value):
                 path=PREFIX+name
