@@ -84,6 +84,10 @@ def consistent(c):
         ON r.event_id=e.id AND r.project=e.project AND r.agent=e.recipient AND r.phase='ACTIVE'
         WHERE e.state IN ('DISPATCHING','UNCERTAIN') AND r.id IS NULL LIMIT 1""").fetchone():
         return False
+    if c.execute("""SELECT 1 FROM resource_locks l LEFT JOIN cc_turn_reservations r
+        ON r.project=l.project AND r.agent=l.agent AND r.correlation=l.correlation AND r.phase='ACTIVE'
+        WHERE r.id IS NULL LIMIT 1""").fetchone():
+        return False
     if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone():
         if c.execute("""SELECT 1 FROM cl_generations g LEFT JOIN cc_turn_reservations r
             ON r.handoff_request=g.request_id AND r.project=g.project AND r.agent=g.agent AND r.phase='ACTIVE'
@@ -109,7 +113,8 @@ def enable(c, maximum):
     require(setting(c,"paused") == "1", "pause before budget configuration")
     require(not c.execute("SELECT 1 FROM agents WHERE state!='IDLE' OR correlation IS NOT NULL").fetchone()
             and not c.execute("SELECT 1 FROM events WHERE state IN ('DISPATCHING','UNCERTAIN')").fetchone()
-            and not c.execute("SELECT 1 FROM cc_turn_reservations WHERE phase='ACTIVE'").fetchone(),
+            and not c.execute("SELECT 1 FROM cc_turn_reservations WHERE phase='ACTIVE'").fetchone()
+            and not c.execute("SELECT 1 FROM resource_locks").fetchone(),
             "settle all active turns before budget configuration")
     if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone():
         require(not c.execute("SELECT 1 FROM cl_generations WHERE state IN ('PREPARED','STAGED','UNCERTAIN')").fetchone(),

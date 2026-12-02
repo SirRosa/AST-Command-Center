@@ -1,5 +1,8 @@
 """Targeted global budget tests; no live browser, service or paired host."""
+import contextlib
+import io
 import json
+import sqlite3
 import tempfile
 import threading
 import time
@@ -8,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from command_center import Queue
+from command_center import Queue, main as cli
 from agent_monitor import Monitor, Observation, Target
 from chat_lifecycle import safe_boundary
 from cc_requests import reserve_resume
@@ -242,6 +245,55 @@ class BudgetTests(unittest.TestCase):
             c.execute("UPDATE agents SET state='WORKING',correlation='untracked' WHERE project='Q' AND id='W3'")
         self.assertFalse(self.states()["consistent"])
         self.assertIsNone(self.claim("P","W1",eid))
+
+    def test_cli_requires_exact_existing_db_and_explicit_activation(self):
+        missing=self.path.parent/"missing.sqlite3"
+        def invoke(*args):
+            with patch("sys.argv",["command_center.py",*args]),contextlib.redirect_stdout(io.StringIO()) as out,contextlib.redirect_stderr(io.StringIO()):
+                cli()
+                return out.getvalue()
+        with self.assertRaises(SystemExit):
+            invoke("--home",str(self.path.parent),"budget-status")
+        with self.assertRaises(SystemExit):
+            invoke("--queue-db",str(missing),"budget-status")
+        self.assertFalse(missing.exists())
+        self.assertFalse((self.path.parent/"queue.sqlite3").exists())
+        self.q.pause(True)
+        with self.assertRaises(ValueError):
+            invoke("--queue-db",str(self.path),"budget-enable","--max-active","3")
+        invoke("--queue-db",str(self.path),"budget-enable","--max-active","3","--confirmed")
+        self.assertEqual(self.q.turn_budget_status()["cap"],3)
+        self.assertEqual(json.loads(invoke("--queue-db",str(self.path),"budget-status"))["cap"],3)
+
+    def test_untracked_resource_fences_claim(self):
+        eid=self.enqueue("P","W1")
+        with self.q.db() as c:
+            c.execute("INSERT INTO resource_locks VALUES('stale','Q','W3','untracked')")
+        self.assertFalse(self.states()["consistent"])
+        self.assertIsNone(self.claim("P","W1",eid))
+        self.q.pause(True)
+        with self.assertRaises(ValueError):
+            self.q.enable_turn_budget(5)
+
+    def test_concurrent_upgrade_preserves_prior_active_reservation(self):
+        self.q.reserve_manual_turn("P","W1","T","prior",operator_confirmed=True)
+        # Reconstruct the prior schema version in the isolated fixture,
+        # preserving the actual reservation, then race two schema openings.
+        with self.q.db() as c:
+            c.execute("DROP INDEX cc_turn_handoff_request")
+            c.execute("ALTER TABLE cc_turn_reservations DROP COLUMN handoff_request")
+        barrier=threading.Barrier(2)
+        def reopen():
+            barrier.wait(timeout=5)
+            return Queue(self.path).turn_budget_status()
+        with ThreadPoolExecutor(2) as pool:
+            a=pool.submit(reopen);b=pool.submit(reopen)
+            results=(a.result(timeout=15),b.result(timeout=15))
+        for status in results:
+            self.assertTrue(status["consistent"])
+            self.assertEqual(status["active"],1)
+            self.assertEqual(status["reservations"][0]["correlation"],"prior")
+            self.assertIsNone(status["reservations"][0]["handoff_request"])
 
     def test_resume_uses_same_reservation_and_waits_for_confirmed_end(self):
         eid,corr=self.start("P","W1")

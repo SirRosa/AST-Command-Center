@@ -2,22 +2,22 @@
 import unittest
 from command_center import Queue
 from chat_lifecycle import ChatLifecycle
-from test_chat_lifecycle import LifecycleTests, P, W, OLD, NEW, REPO, C
-import cc_requests as cr
+import test_chat_lifecycle as fixture
+from test_chat_lifecycle import P, W, OLD, NEW, C
 
 
 class HandoffBudgetTests(unittest.TestCase):
-    setUp=LifecycleTests.setUp
-    git=LifecycleTests.git
-    publish_file=LifecycleTests.publish_file
-    event=LifecycleTests.event
-    manifest=LifecycleTests.manifest
-    start_turn=LifecycleTests.start_turn
-    checkpoint=LifecycleTests.checkpoint
-    approval=LifecycleTests.approval
-    route=LifecycleTests.route
-    activate=LifecycleTests.activate
-    setup_handoff=LifecycleTests.setup_handoff
+    setUp=fixture.LifecycleTests.setUp
+    git=fixture.LifecycleTests.git
+    publish_file=fixture.LifecycleTests.publish_file
+    event=fixture.LifecycleTests.event
+    manifest=fixture.LifecycleTests.manifest
+    start_turn=fixture.LifecycleTests.start_turn
+    checkpoint=fixture.LifecycleTests.checkpoint
+    approval=fixture.LifecycleTests.approval
+    route=fixture.LifecycleTests.route
+    activate=fixture.LifecycleTests.activate
+    setup_handoff=fixture.LifecycleTests.setup_handoff
 
     def prepare_args(self):
         self.q.set_turn_role(P,W,"executor")

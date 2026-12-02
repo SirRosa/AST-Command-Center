@@ -49,7 +49,7 @@ CLI nie utworzy nowej bazy w ramach polecenia budżetowego:
 
 - `budget-role PROJECT AGENT conductor|executor|tester` — przypisanie ról
   zarejestrowanym członkom. Nadawca techniczny bez roli nie może dostać tury.
-- `budget-enable --max-active 6` — globalnie do sześciu (można mniej);
+- `budget-enable --max-active 6 --confirmed` — globalnie do sześciu (można mniej);
   role maks. 1/4/1 łącznie we wszystkich projektach, nie per projekt.
 - `budget-status` — stan budżetu i rezerwacje bez adresów rozmów.
 - `budget-manual-start PROJECT AGENT CORRELATION TASK --confirmed` —

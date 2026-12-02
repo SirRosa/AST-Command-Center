@@ -48,7 +48,9 @@ class Queue:
         self.path=path
         self._reference_format=reference_format
         with self.db() as c:
-            c.executescript("""
+            # executescript would implicitly commit BEGIN IMMEDIATE before
+            # schema migrations. Keep initialization and ALTERs serialized.
+            schema="""
             CREATE TABLE IF NOT EXISTS agents(project TEXT,id TEXT,url TEXT UNIQUE, state TEXT NOT NULL, correlation TEXT, PRIMARY KEY(project,id));
             CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,project TEXT,recipient TEXT,body TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,lease TEXT,detail TEXT,seq INTEGER);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
@@ -57,7 +59,9 @@ class Queue:
             CREATE TABLE IF NOT EXISTS resource_locks(resource TEXT PRIMARY KEY,project TEXT,agent TEXT,correlation TEXT);
             INSERT OR IGNORE INTO settings VALUES('paused','1');
             CREATE TABLE IF NOT EXISTS log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT DEFAULT CURRENT_TIMESTAMP, event TEXT, action TEXT);
-            """)
+            """
+            for statement in schema.split(";"):
+                if statement.strip():c.execute(statement)
             columns={x[1] for x in c.execute("PRAGMA table_info(events)")}
             if "retry_after" not in columns:
                 c.execute("ALTER TABLE events ADD COLUMN retry_after REAL NOT NULL DEFAULT 0")
@@ -462,7 +466,7 @@ def main():
     s.add_parser("init");s.add_parser("status");s.add_parser("pause");s.add_parser("resume")
     s.add_parser("manual-next")
     s.add_parser("budget-status")
-    pp=s.add_parser("budget-enable");pp.add_argument("--max-active",type=int,default=6)
+    pp=s.add_parser("budget-enable");pp.add_argument("--max-active",type=int,default=6);pp.add_argument("--confirmed",action="store_true")
     pp=s.add_parser("budget-role");pp.add_argument("project");pp.add_argument("agent");pp.add_argument("role",choices=list(budget.LIMITS))
     s.add_parser("service-limit")
     pp=s.add_parser("service-clear");pp.add_argument("--confirmed",action="store_true")
@@ -509,7 +513,9 @@ def main():
     if args.cmd in ("pause-project","resume-project"):q.pause_project(args.project,args.cmd=="pause-project");return
     if args.cmd=="require-resource":q.require_resource(args.project,args.agent,args.resource);return
     if args.cmd=="budget-status":print(json.dumps(q.turn_budget_status(),indent=2));return
-    if args.cmd=="budget-enable":q.enable_turn_budget(args.max_active);return
+    if args.cmd=="budget-enable":
+        require(args.confirmed,"operator must independently confirm all team turns settled")
+        q.enable_turn_budget(args.max_active);return
     if args.cmd=="budget-role":q.set_turn_role(args.project,args.agent,args.role);return
     if args.cmd=="service-limit":q.record_service_limit();return
     if args.cmd=="service-clear":q.clear_service_limit(operator_confirmed=args.confirmed);return
