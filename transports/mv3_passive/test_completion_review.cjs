@@ -26,3 +26,20 @@ const cases=[
  ["resource lock still active","QUEUE:AGENT_OR_RESOURCE_BUSY",x=>x.snapshot.snapshot.resourceLocks.push({project,agent:"B"})]
 ];
 for(const [name,expected,mut] of cases)test(name,()=>{const f=fixture();if(mut)mut(f);const r=reviewCompletion(f.chain,f.snapshot);assert.equal(r.status==="DIAGNOSTIC_EVIDENCE_CONSISTENT"?r.status:r.stage+":"+r.reason,expected);assert.equal(Object.hasOwn(r,"authorized"),false);});
+
+/* Future V017 scope: synthetic fixtures only, no claim of actual evidence. */
+const dynamicFixture=()=>JSON.parse(JSON.stringify(fixture())
+  .replaceAll("CC-SAMEWINDOW-AB-V016","CC-DYNAMIC-AB-V017")
+  .replaceAll("tests/cc-samewindow-ab-v016/","tests/cc-dynamic-ab-v017/")
+  .replaceAll("v016-","v017-"));
+const dynamicCases=[
+ ["V017 diagnostic consistency","DIAGNOSTIC_EVIDENCE_CONSISTENT",null],
+ ["V017 event with V016 project","CHAIN:EVENT_PIN_OR_SCOPE",f=>f.chain.records[1].file.data.project_id="CC-SAMEWINDOW-AB-V016"],
+ ["V017 receipt with V016 correlation","CHAIN:RECEIPT_SCOPE",f=>f.chain.records[2].file.data.correlation_id="v016-ab-turn"],
+ ["V017 release with V016 prior","CHAIN:RELEASE_PIN_OR_SCOPE",f=>f.chain.records[4].file.data.release_correlation_id="v016-ab-turn"],
+ ["V017 wrong document namespace","CHAIN:EVENT_PIN_OR_SCOPE",f=>f.chain.records[1].file.data.document.path="tests/cc-samewindow-ab-v016/task-b.md"],
+ ["V017 cannot use V016 snapshot","QUEUE:DELIVERY_UNRECONCILED",f=>f.snapshot=fixture().snapshot],
+ ["V017 nonfinal release must not be RECORDED","QUEUE:RELEASE_NOT_RECORDED",f=>f.snapshot.snapshot.release.state="RECORDED"],
+ ["V017 no standalone final-event close","CHAIN:CHAIN_SCOPE",f=>f.chain.event_id="v017-finish"]
+];
+for(const [name,expected,mut] of dynamicCases)test(name,()=>{const f=dynamicFixture();if(mut)mut(f);const r=reviewCompletion(f.chain,f.snapshot);assert.equal(r.status==="DIAGNOSTIC_EVIDENCE_CONSISTENT"?r.status:r.stage+":"+r.reason,expected);assert.equal(Object.hasOwn(r,"authorized"),false);});

@@ -18,7 +18,7 @@ def body(event_id, sender, recipient, kind, prior, doc):
 
 def record(conn, e, state, seq, claim=None, lease=None):
     raw = json.dumps(e, sort_keys=True, separators=(",", ":"))
-    conn.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)", (e["event_id"], PROJECT, e["recipient"], raw,
+    conn.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)", (e["event_id"], e["project_id"], e["recipient"], raw,
                  hashlib.sha256(raw.encode()).hexdigest(), state, lease, seq, claim))
 
 
@@ -71,7 +71,42 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse(absent.exists())
 
     def test_unknown_scope(self):
-        self.assertEqual(read_completion_snapshot(self.db,"v017-start")["reason"],"EVENT_OUT_OF_SCOPE")
+        self.assertEqual(read_completion_snapshot(self.db,"v999-start")["reason"],"EVENT_OUT_OF_SCOPE")
+
+    def add_dynamic(self):
+        project = "CC-DYNAMIC-AB-V017"
+        with sqlite3.connect(self.db) as c:
+            c.execute("INSERT INTO agents VALUES(?,?,?,?,?)", (project,"B","PRIVATE_DYNAMIC_ROUTE","IDLE",None))
+            for eid, sender, recipient, kind, prior, doc, state, seq, claim in (
+                ("v017-ab","A","B","TASK_ASSIGNED","v017-start-turn","task-b.md","DELIVERED",5,5),
+                ("v017-ba","B","A","REPORT_READY","v017-ab-turn","reply-b.md","QUEUED",6,None),
+            ):
+                e=body(eid,sender,recipient,kind,prior,doc)
+                e["project_id"]=project
+                e["document"]["path"]="tests/cc-dynamic-ab-v017/"+doc
+                record(c,e,state,seq,claim)
+
+    def test_dynamic_scope_missing_is_not_legacy(self):
+        self.assertEqual(read_completion_snapshot(self.db,"v017-ab")["reason"],"SNAPSHOT_INCOMPLETE")
+
+    def test_dynamic_scope_isolated(self):
+        self.add_dynamic()
+        self.change("UPDATE events SET state='UNCERTAIN' WHERE id='v016-ab'")
+        before=self.db.read_bytes()
+        result=read_completion_snapshot(self.db,"v017-ab")
+        self.assertEqual(result["status"],"SNAPSHOT_OBSERVED")
+        self.assertEqual(result["snapshot"]["event"]["body"]["project_id"],"CC-DYNAMIC-AB-V017")
+        self.assertEqual(result["snapshot"]["event"]["state"],"DELIVERED")
+        self.assertNotIn("PRIVATE_DYNAMIC_ROUTE",json.dumps(result))
+        self.assertEqual(self.db.read_bytes(),before)
+
+    def test_dynamic_wrong_release_scope(self):
+        self.add_dynamic()
+        self.change("UPDATE events SET project=? WHERE id='v017-ba'",(PROJECT,))
+        self.assertEqual(read_completion_snapshot(self.db,"v017-ab")["reason"],"SNAPSHOT_INCOMPLETE")
+
+    def test_dynamic_final_is_not_transport(self):
+        self.assertEqual(read_completion_snapshot(self.db,"v017-finish")["reason"],"EVENT_OUT_OF_SCOPE")
 
     def test_missing_release(self):
         self.change("DELETE FROM events WHERE id='v016-ba'")

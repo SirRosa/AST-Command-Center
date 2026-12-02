@@ -11,3 +11,7 @@ The only legacy continuation explicitly allowed is v016-ba, conditional on the p
 ## Evidence-review checkpoint
 
 `completion_audit.cjs` is a data-only V016 evidence consistency checker. It accepts observations retrieved by a trusted repository reader plus a queue snapshot, not an agent's self-declared verification flag. It issues no browser commands or permission to close. Historical immutable receipt/release files were checked against a synthetic Queue snapshot; 20 pure validation cases passed. The three new broker endpoints remain unimplemented. Automatic closure stays unverified and is not approved for deployment. On the candidate client, closure now requires a resolved removal request and matching native removal event; any missing event retains CLOSING, and an unacknowledged closure retains CLOSED_PENDING_ACK. Neither permits the next task. The updated Chrome-mock regression suite has not been executed.
+
+## Shared evidence scope (A4)
+
+V016 and proposed V017 data-only completion review share a fixed evidence namespace contract. See `tasks/CC-A4-V017-Evidence-Contract.md`. V017 fixtures are synthetic, not actual delivery evidence. No new live endpoint or deployment.

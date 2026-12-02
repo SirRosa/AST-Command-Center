@@ -319,7 +319,7 @@ function cases(fixtures) {
  ["observed start chain","PINNED_CHAIN_CONSISTENT",null,"v016-start"],
  ["observed ab chain","PINNED_CHAIN_CONSISTENT",null],
  ["empty chain","CHAIN_SCOPE",x=>x.records=[]],
- ["unknown event","CHAIN_SCOPE",x=>x.event_id="v017-start"],
+ ["unknown event","CHAIN_SCOPE",x=>x.event_id="v999-start"],
  ["wrong event chain","PINNED_ADDITION_UNVERIFIED",x=>x.event_id="v016-ba"],
  ["unverified hash","PINNED_ADDITION_UNVERIFIED",x=>x.records[2].observedCommit="0".repeat(40)],
  ["fabricated zero blob","PINNED_ADDITION_UNVERIFIED",x=>{x.records[2].file.blob=x.records[2].changedFiles[0].blob="0".repeat(40)}],

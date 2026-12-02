@@ -1,4 +1,4 @@
-"""Read-only evidence snapshot for the existing finite V016 Queue.
+"""Read-only evidence snapshot for the finite V016/V017 evidence namespaces.
 
 No Queue construction, migration, claim, reconciliation, broker or browser.
 A snapshot describes one SQLite read transaction; it grants no permission
@@ -12,36 +12,58 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-REPO = "SirRosa/AST-Command-Center"
-PROJECT = "CC-SAMEWINDOW-AB-V016"
-PREFIX = "tests/cc-samewindow-ab-v016/"
-SCOPE = {
-    "v016-start": ("CONTROL", "A", "TASK_ASSIGNED", None, "contract.md", "v016-ab"),
-    "v016-ab": ("A", "B", "TASK_ASSIGNED", "v016-start-turn", "task-b.md", "v016-ba"),
-    "v016-ba": ("B", "A", "REPORT_READY", "v016-ab-turn", "reply-b.md", "v016-finish"),
-    "v016-finish": ("A", "CONTROL", "TURN_RELEASED", "v016-ba-turn", "final-a.md", None),
-}
+_CONTRACT = json.loads(Path(__file__).with_name("completion_scope.json").read_text(encoding="utf-8"))
+REPO = _CONTRACT["repository"]
+
+
+def _scope_for_project(entry):
+    generation = entry["generation"]
+    return {
+        generation + "-" + phase["id"]: (
+            phase["sender"], phase["recipient"], phase["type"],
+            None if phase["prior"] is None else generation + "-" + phase["prior"] + "-turn",
+            phase["document"],
+            None if phase["next"] is None else generation + "-" + phase["next"],
+        )
+        for phase in _CONTRACT["phases"]
+    }
+
+
+def _binding(event_id):
+    if not isinstance(event_id, str):
+        return None
+    for entry in _CONTRACT["projects"]:
+        scope = _scope_for_project(entry)
+        if event_id in scope:
+            return entry["project"], entry["prefix"], scope
+    return None
+
+
+# Preserve V016 fixture imports; selection below is by exact event namespace.
+PROJECT = _CONTRACT["projects"][0]["project"]
+PREFIX = _CONTRACT["projects"][0]["prefix"]
+SCOPE = _scope_for_project(_CONTRACT["projects"][0])
 FIELDS = {"schema_version", "project_id", "task_id", "event_id", "correlation_id",
           "sender", "recipient", "type", "created_at", "document", "release_turn",
           "release_correlation_id", "requires_user"}
 STATES = {"QUEUED", "DELIVERED", "RECORDED", "BLOCKED", "DISPATCHING", "UNCERTAIN"}
 
 
-def _scoped_body(row, event_id):
-    sender, recipient, kind, prior, document, _ = SCOPE[event_id]
+def _scoped_body(row, event_id, project, prefix, scope):
+    sender, recipient, kind, prior, document, _ = scope[event_id]
     body = json.loads(row["body"])
     if not isinstance(body, dict) or set(body) != FIELDS:
         raise ValueError("EVENT_FIELDS")
     doc = body["document"]
     if (type(body["schema_version"]) is not int or body["schema_version"] != 2 or
-            body["project_id"] != PROJECT or body["task_id"] != "AB" or
+            body["project_id"] != project or body["task_id"] != "AB" or
             body["event_id"] != event_id or body["correlation_id"] != event_id + "-turn" or
             (body["sender"], body["recipient"], body["type"]) != (sender, recipient, kind) or
             body["release_turn"] is not (prior is not None) or
             body["release_correlation_id"] != prior or body["requires_user"] is not False or
             row["recipient"] != recipient or row["state"] not in STATES or
             not isinstance(doc, dict) or set(doc) != {"repository", "commit", "path"} or
-            doc["repository"] != REPO or doc["path"] != PREFIX + document or
+            doc["repository"] != REPO or doc["path"] != prefix + document or
             not isinstance(doc["commit"], str) or not re.fullmatch(r"[a-f0-9]{40}", doc["commit"]) or
             doc["commit"] == "0" * 40):
         raise ValueError("EVENT_SCOPE")
@@ -62,10 +84,14 @@ def read_completion_snapshot(database, event_id):
     def fail(reason):
         return {"status": "REVIEW_REQUIRED", "reason": reason}
 
-    if not isinstance(event_id, str) or event_id not in SCOPE or SCOPE[event_id][-1] is None:
+    bound = _binding(event_id)
+    if bound is None:
         return fail("EVENT_OUT_OF_SCOPE")
-    next_id = SCOPE[event_id][-1]
-    recipient = SCOPE[event_id][1]
+    project, prefix, scope = bound
+    next_id = scope[event_id][-1]
+    if next_id is None:
+        return fail("EVENT_OUT_OF_SCOPE")
+    recipient = scope[event_id][1]
     try:
         path = Path(database).resolve(strict=True)
         if not path.is_file():
@@ -80,26 +106,26 @@ def read_completion_snapshot(database, event_id):
                     return fail("PAUSE_UNKNOWN")
                 query = """SELECT recipient,body,digest,state,lease IS NOT NULL AS leased,seq,claim_seq
                            FROM events WHERE id=? AND project=?"""
-                row = conn.execute(query, (event_id, PROJECT)).fetchone()
-                release = conn.execute(query, (next_id, PROJECT)).fetchone()
+                row = conn.execute(query, (event_id, project)).fetchone()
+                release = conn.execute(query, (next_id, project)).fetchone()
                 agent = conn.execute("SELECT project,id,state,correlation FROM agents WHERE project=? AND id=?",
-                                     (PROJECT, recipient)).fetchone()
+                                     (project, recipient)).fetchone()
                 if row is None or release is None or agent is None:
                     return fail("SNAPSHOT_INCOMPLETE")
-                body = _scoped_body(row, event_id)
-                next_body = _scoped_body(release, next_id)
+                body = _scoped_body(row, event_id, project, prefix, scope)
+                next_body = _scoped_body(release, next_id, project, prefix, scope)
                 if release["leased"]:
                     return fail("RELEASE_LEASE_PRESENT")
                 if agent["state"] not in ("IDLE", "WORKING", "DISPATCHING", "UNCERTAIN") or (
-                        agent["correlation"] is not None and agent["correlation"] not in {x + "-turn" for x in SCOPE}):
+                        agent["correlation"] is not None and agent["correlation"] not in {x + "-turn" for x in scope}):
                     return fail("AGENT_STATE_UNKNOWN")
                 conflicting = conn.execute("""SELECT 1 FROM events WHERE project=? AND recipient=? AND id<>?
                                                AND state IN ('DISPATCHING','UNCERTAIN') LIMIT 1""",
-                                           (PROJECT, recipient, event_id)).fetchone()
+                                           (project, recipient, event_id)).fetchone()
                 if conflicting is not None:
                     return fail("CONFLICTING_IN_FLIGHT_EVENT")
                 locks = [dict(x) for x in conn.execute("SELECT project,agent FROM resource_locks WHERE project=? AND agent=?",
-                                                      (PROJECT, recipient))]
+                                                      (project, recipient))]
                 return {"status": "SNAPSHOT_OBSERVED", "snapshot": {
                     "paused": paused[0] == "1",
                     "event": {"body": body, "state": row["state"], "lease": "PRESENT" if row["leased"] else None,

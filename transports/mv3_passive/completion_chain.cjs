@@ -1,17 +1,12 @@
 "use strict";
+const {scopeFor}=require("./completion_scope.cjs");
 /* Data-only evidence chain review. Observations MUST originate from independent
  * GitHub commit and file readbacks at exact pins. This does not fetch, grant
  * permission, operate a browser, alter Queue state, or authorize closure.
- * Narrow V016 scope: one added file per commit; no assumption of generality.
+ * Finite V016/V017 scope: one added file per commit; no assumption of generality.
  */
 function auditPinnedChain(input) {
   const fail=reason=>({status:"REVIEW_REQUIRED",reason});
-  const repo="SirRosa/AST-Command-Center",project="CC-SAMEWINDOW-AB-V016",prefix="tests/cc-samewindow-ab-v016/";
-  const scopes={
-    "v016-start":["CONTROL","A","TASK_ASSIGNED",null,"contract.md","event-start.json","receipt-start.json","v016-ab","B","TASK_ASSIGNED","task-b.md","event-ab.json"],
-    "v016-ab":["A","B","TASK_ASSIGNED","v016-start-turn","task-b.md","event-ab.json","receipt-ab.json","v016-ba","A","REPORT_READY","reply-b.md","event-ba.json"],
-    "v016-ba":["B","A","REPORT_READY","v016-ab-turn","reply-b.md","event-ba.json","receipt-ba.json","v016-finish","CONTROL","TURN_RELEASED","final-a.md","event-finish.json"]
-  };
   const sha=x=>typeof x==="string"&&/^[a-f0-9]{40}$/.test(x)&&!/^0+$/.test(x);
   const object=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
   const exact=(a,b)=>{
@@ -20,8 +15,12 @@ function auditPinnedChain(input) {
     const ka=Object.keys(a).sort(),kb=Object.keys(b).sort();
     return ka.length===kb.length&&ka.every((k,i)=>k===kb[i]&&exact(a[k],b[k]));
   };
-  if(!object(input)||!Object.hasOwn(scopes,input.event_id)||!Array.isArray(input.records)||input.records.length!==5)return fail("CHAIN_SCOPE");
-  const [sender,recipient,type,prior,docPath,eventPath,receiptPath,next,nextRecipient,nextType,nextDocPath,nextEventPath]=scopes[input.event_id];
+  if(!object(input)||!Array.isArray(input.records)||input.records.length!==5)return fail("CHAIN_SCOPE");
+  const bound=scopeFor(input.event_id);
+  if(!bound?.next)return fail("CHAIN_SCOPE");
+  const {repo,project,prefix,current,next:nextPhase}=bound;
+  const {sender,recipient,type,prior,document:docPath,eventFile:eventPath,receipt:receiptPath}=current;
+  const {id:next,recipient:nextRecipient,type:nextType,document:nextDocPath,eventFile:nextEventPath}=nextPhase;
   const names=[docPath,eventPath,receiptPath,nextDocPath,nextEventPath].map(p=>prefix+p);
   const records=input.records;
   for(let i=0;i<records.length;i++){

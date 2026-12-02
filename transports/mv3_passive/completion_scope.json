@@ -1,0 +1,61 @@
+{
+  "repository": "SirRosa/AST-Command-Center",
+  "projects": [
+    {
+      "generation": "v016",
+      "project": "CC-SAMEWINDOW-AB-V016",
+      "prefix": "tests/cc-samewindow-ab-v016/"
+    },
+    {
+      "generation": "v017",
+      "project": "CC-DYNAMIC-AB-V017",
+      "prefix": "tests/cc-dynamic-ab-v017/"
+    }
+  ],
+  "phases": [
+    {
+      "id": "start",
+      "sender": "CONTROL",
+      "recipient": "A",
+      "type": "TASK_ASSIGNED",
+      "prior": null,
+      "document": "contract.md",
+      "eventFile": "event-start.json",
+      "receipt": "receipt-start.json",
+      "next": "ab"
+    },
+    {
+      "id": "ab",
+      "sender": "A",
+      "recipient": "B",
+      "type": "TASK_ASSIGNED",
+      "prior": "start",
+      "document": "task-b.md",
+      "eventFile": "event-ab.json",
+      "receipt": "receipt-ab.json",
+      "next": "ba"
+    },
+    {
+      "id": "ba",
+      "sender": "B",
+      "recipient": "A",
+      "type": "REPORT_READY",
+      "prior": "ab",
+      "document": "reply-b.md",
+      "eventFile": "event-ba.json",
+      "receipt": "receipt-ba.json",
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "sender": "A",
+      "recipient": "CONTROL",
+      "type": "TURN_RELEASED",
+      "prior": "ba",
+      "document": "final-a.md",
+      "eventFile": "event-finish.json",
+      "receipt": null,
+      "next": null
+    }
+  ]
+}
