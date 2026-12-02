@@ -3,6 +3,7 @@ No transport or scheduler. Git release alone cannot free capacity; an
 independent operator confirmation of inactivity is required. Legacy
 manual-only databases remain unchanged until explicitly enabled.
 """
+import hashlib
 import json
 
 LIMITS = {"conductor": 1, "executor": 4, "tester": 1}
@@ -29,7 +30,11 @@ def init(c):
         role TEXT NOT NULL CHECK(role IN ('conductor','executor','tester')),
         correlation TEXT NOT NULL, task TEXT NOT NULL, event_id TEXT,
         claim_seq INTEGER NOT NULL, phase TEXT NOT NULL
-        CHECK(phase IN ('ACTIVE','RELEASED','NOT_SENT')))""")
+        CHECK(phase IN ('ACTIVE','RELEASED','NOT_SENT')), handoff_request TEXT)""")
+    if "handoff_request" not in {row[1] for row in c.execute("PRAGMA table_info(cc_turn_reservations)")}:
+        c.execute("ALTER TABLE cc_turn_reservations ADD COLUMN handoff_request TEXT")
+    c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS cc_turn_handoff_request
+        ON cc_turn_reservations(handoff_request) WHERE handoff_request IS NOT NULL""")
     c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS cc_turn_one_active
         ON cc_turn_reservations(project,agent) WHERE phase='ACTIVE'""")
     c.execute("""CREATE INDEX IF NOT EXISTS cc_turn_history
@@ -75,9 +80,23 @@ def consistent(c):
         WHERE r.phase='ACTIVE' AND (a.id IS NULL OR t.role IS NULL OR t.role!=r.role)
         LIMIT 1""").fetchone():
         return False
-    return not c.execute("""SELECT 1 FROM events e LEFT JOIN cc_turn_reservations r
+    if c.execute("""SELECT 1 FROM events e LEFT JOIN cc_turn_reservations r
         ON r.event_id=e.id AND r.project=e.project AND r.agent=e.recipient AND r.phase='ACTIVE'
-        WHERE e.state IN ('DISPATCHING','UNCERTAIN') AND r.id IS NULL LIMIT 1""").fetchone()
+        WHERE e.state IN ('DISPATCHING','UNCERTAIN') AND r.id IS NULL LIMIT 1""").fetchone():
+        return False
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone():
+        if c.execute("""SELECT 1 FROM cl_generations g LEFT JOIN cc_turn_reservations r
+            ON r.handoff_request=g.request_id AND r.project=g.project AND r.agent=g.agent AND r.phase='ACTIVE'
+            WHERE g.state IN ('PREPARED','STAGED','UNCERTAIN') AND r.id IS NULL LIMIT 1""").fetchone():
+            return False
+        if c.execute("""SELECT 1 FROM cc_turn_reservations r LEFT JOIN cl_generations g
+            ON r.handoff_request=g.request_id AND r.project=g.project AND r.agent=g.agent
+            WHERE r.phase='ACTIVE' AND r.handoff_request IS NOT NULL
+            AND (g.request_id IS NULL OR g.state NOT IN ('PREPARED','STAGED','UNCERTAIN')) LIMIT 1""").fetchone():
+            return False
+    elif c.execute("SELECT 1 FROM cc_turn_reservations WHERE phase='ACTIVE' AND handoff_request IS NOT NULL").fetchone():
+        return False
+    return True
 
 
 def within(c):
@@ -92,6 +111,9 @@ def enable(c, maximum):
             and not c.execute("SELECT 1 FROM events WHERE state IN ('DISPATCHING','UNCERTAIN')").fetchone()
             and not c.execute("SELECT 1 FROM cc_turn_reservations WHERE phase='ACTIVE'").fetchone(),
             "settle all active turns before budget configuration")
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone():
+        require(not c.execute("SELECT 1 FROM cl_generations WHERE state IN ('PREPARED','STAGED','UNCERTAIN')").fetchone(),
+                "settle pending handoffs before enabling budget")
     c.execute("UPDATE settings SET value=? WHERE key='turn_budget_cap'",(str(maximum),))
 
 
@@ -145,7 +167,7 @@ def reserve(c, project, agent, correlation, task, event_id, watermark):
 
 
 def matches(r, e):
-    return (e.get("schema_version")==2 and e.get("release_turn") is True
+    return (r["handoff_request"] is None and e.get("schema_version")==2 and e.get("release_turn") is True
             and e.get("project_id")==r["project"] and e.get("sender")==r["agent"]
             and e.get("release_correlation_id")==r["correlation"] and e.get("task_id")==r["task"])
 
@@ -197,7 +219,7 @@ def release_resources(c,r):
 def confirm_end(c, project, agent, correlation, *, operator_confirmed_inactive=False):
     require(operator_confirmed_inactive is True,"independent inactive-turn confirmation required")
     r=active(c,project,agent)
-    require(cap(c) and r is not None and r["correlation"]==correlation,"reservation mismatch")
+    require(cap(c) and r is not None and r["handoff_request"] is None and r["correlation"]==correlation,"reservation mismatch")
     a=c.execute("SELECT state,correlation FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
     require(a is not None and a["state"]=="IDLE" and a["correlation"] is None and has_release(c,r),
             "exact release and settled inactive agent required")
@@ -233,7 +255,8 @@ def reserve_manual(q,c,project,agent,task,correlation,*,operator_confirmed=False
 def cancel_manual(q,c,project,agent,correlation,*,operator_confirmed_no_effect=False):
     require(operator_confirmed_no_effect is True and setting(c,"paused")=="1","paused no-effect reconciliation required")
     r=active(c,project,agent)
-    require(r is not None and r["event_id"] is None and r["correlation"]==correlation and not has_release(c,r),"manual reservation mismatch")
+    require(r is not None and r["event_id"] is None and r["handoff_request"] is None
+            and r["correlation"]==correlation and not has_release(c,r),"manual reservation mismatch")
     changed=c.execute("""UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?
         AND state='WORKING' AND correlation=?""",(project,agent,correlation))
     require(changed.rowcount==1,"manual agent state changed")
@@ -242,9 +265,56 @@ def cancel_manual(q,c,project,agent,correlation,*,operator_confirmed_no_effect=F
     c.execute("INSERT INTO log(event,action) VALUES(?,?)",(correlation,"budget-manual-not-sent"))
 
 
+def reserve_handoff(c, project, agent, request_id, lifecycle_role, task, watermark):
+    """Fixture metadata reservation BEFORE any external successor preparation.
+    PAUSED is mandatory for lifecycle preparation, not permission to send.
+    No extra queue, no actual chat creation/transport.
+    """
+    if not cap(c):
+        return
+    require(setting(c,"paused")=="1" and not latched(c),"paused, service-clear handoff required")
+    require(consistent(c) and within(c) and active(c,project,agent) is None,"turn budget unavailable")
+    require(not c.execute("SELECT 1 FROM project_pauses WHERE project=?",(project,)).fetchone(),"project paused")
+    role=role_for(c,project,agent)
+    require(role in (("conductor",) if lifecycle_role=="coordinator" else ("executor","tester")),
+            "handoff role not budgeted")
+    n=counts(c)
+    require(sum(n.values())<cap(c) and n[role]<LIMITS[role],"turn budget full")
+    correlation="cc-handoff-"+hashlib.sha256(request_id.encode("utf-8")).hexdigest()
+    require(fresh_correlation(c,project,agent,correlation,None),"handoff already reserved")
+    c.execute("""INSERT INTO cc_turn_reservations(project,agent,role,correlation,task,event_id,claim_seq,phase,handoff_request)
+        VALUES(?,?,?,?,?,NULL,?,'ACTIVE',?)""",(project,agent,role,correlation,task,watermark,request_id))
+    c.execute("INSERT INTO log(event,action) VALUES(?,?)",(request_id,"budget-handoff-reserved"))
+
+
+def require_handoff(c, project, agent, request_id):
+    if not cap(c):
+        return None
+    r=active(c,project,agent)
+    require(r is not None and r["handoff_request"]==request_id,"handoff reservation missing")
+    return r
+
+
+def settle_handoff(c, project, agent, request_id, *, no_effect=False):
+    """Only existing fixture lifecycle calls after exact atomic cutover or
+    explicit no-effect cancellation. Generic release/manual cancellation
+    cannot clear a successor reservation.
+    """
+    r=require_handoff(c,project,agent,request_id)
+    if r is None:
+        return
+    expected="CANCELLED" if no_effect else "ACTIVE"
+    g=c.execute("SELECT state FROM cl_generations WHERE request_id=? AND project=? AND agent=?",
+                (request_id,project,agent)).fetchone()
+    require(g is not None and g["state"]==expected,"handoff settlement not committed")
+    phase="NOT_SENT" if no_effect else "RELEASED"
+    c.execute("UPDATE cc_turn_reservations SET phase=? WHERE id=?",(phase,r["id"]))
+    c.execute("INSERT INTO log(event,action) VALUES(?,?)",(request_id,"budget-handoff-"+phase.lower()))
+
+
 def status(c):
     n=counts(c)
     return {"enabled":bool(cap(c)),"cap":cap(c),"active":sum(n.values()),"roles":n,
             "consistent":not cap(c) or consistent(c),"service_limit_latched":latched(c),
-            "reservations":[dict(row) for row in c.execute("""SELECT project,agent,role,correlation,task,event_id
+            "reservations":[dict(row) for row in c.execute("""SELECT project,agent,role,correlation,task,event_id,handoff_request
                 FROM cc_turn_reservations WHERE phase='ACTIVE' ORDER BY id""")]}

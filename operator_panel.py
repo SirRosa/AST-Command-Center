@@ -214,9 +214,12 @@ class Operator:
                 for (p,a),r in reservations.items():
                     fields=dict(project=p,agent=a,correlation=r["correlation"])
                     logical=next((x for x in agents if x["project"]==p and x["id"]==a),{})
-                    done=f("budget-confirm-end",check("Niezależnie potwierdzam koniec generowania")+b("Rozlicz koniec tury",disabled=logical.get("state")!="IDLE"),**fields)
-                    if r["event_id"] is None:
-                        done+=f("budget-manual-cancel",check("Potwierdzam brak skutku ręcznego startu")+b("Anuluj niewykorzystaną rezerwację",disabled=not paused),**fields)
+                    if r["handoff_request"] is not None:
+                        done='<span class="muted">Handoff '+esc(r["handoff_request"])+' — rozliczenie wyłącznie w lifecycle.</span>'
+                    else:
+                        done=f("budget-confirm-end",check("Niezależnie potwierdzam koniec generowania")+b("Rozlicz koniec tury",disabled=logical.get("state")!="IDLE"),**fields)
+                        if r["event_id"] is None:
+                            done+=f("budget-manual-cancel",check("Potwierdzam brak skutku ręcznego startu")+b("Anuluj niewykorzystaną rezerwację",disabled=not paused),**fields)
                     out.append('<tr><td>'+esc(p+"/"+a+" · "+r["role"])+'</td><td>'+esc(r["task"]+" / "+r["correlation"])+'</td><td>'+done+'</td></tr>')
                 out.append('</table>')
             out.append(f("budget-manual-start",field("project","Projekt")+field("agent","Agent")+field("task","Zadanie")+field("correlation","Nowa korelacja")+check("Rezerwuję przed ręcznym uruchomieniem")+b("Zarezerwuj turę",disabled=paused or not guard["consistent"])))

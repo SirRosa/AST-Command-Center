@@ -10,6 +10,7 @@ on:
       - 'chat_lifecycle.py'
       - 'generation_ingress.py'
       - 'test_turn_budget.py'
+      - 'test_handoff_budget.py'
       - 'operator_panel.py'
       - 'test_operator_panel.py'
       - '.github/workflows/cc-a5-turn-budget.yml'
@@ -29,9 +30,11 @@ jobs:
           echo "TESTED_SHA=$(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Global role, capacity, recovery and service-limit acceptance (fixture)
-        run: python -B -m unittest -v test_turn_budget
+        run: python -B -m unittest -v test_turn_budget test_handoff_budget
       - name: Existing panel and budget actions on the same isolated Queue
         run: python -B -m unittest -v test_operator_panel
+      - name: Existing fixture lifecycle regression on changed reservation boundary
+        run: python -B -m unittest -v test_chat_lifecycle
       - name: Existing finite V017 controller on changed Queue with budget disabled
         run: python -B -m unittest -v transports.mv3_passive.test_temporary_controller_integration
   windows-regression:

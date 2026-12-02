@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 
 import command_center as cc
+import turn_budget as budget
 from cc_requests import route_digest, init_resume_metadata, invalidate
 
 UNKNOWN = None
@@ -192,7 +193,7 @@ def related(c,project,agent):
             yield row,event
 
 
-def safe_boundary(c,project,agent):
+def safe_boundary(c,project,agent,*,handoff_request=None):
     from generation_ingress import deny_managed
     deny_managed(c,project)
     cc.require(c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1",
@@ -200,8 +201,9 @@ def safe_boundary(c,project,agent):
     a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
     cc.require(a is not None and a["state"]=="IDLE" and a["correlation"] is None,
                "agent not idle")
-    from turn_budget import active
-    cc.require(active(c,project,agent) is None,"turn reservation still active")
+    reservation=budget.active(c,project,agent)
+    cc.require(reservation is None or (handoff_request is not None
+               and reservation["handoff_request"]==handoff_request),"turn reservation still active")
     fixture_url(a["url"])
     cc.require(not c.execute("SELECT 1 FROM events WHERE state='DISPATCHING' OR lease IS NOT NULL").fetchone(),
                "unsettled lease")
@@ -378,13 +380,16 @@ class ChatLifecycle:
                        predecessor=predecessor,role=role,label=label,bootstrap=bootstrap,checkpoint=checkpoint)
         cc.require(event is not None,"successor checkpoint required")
         with self.q.db() as c:
-            safe_boundary(c,project,agent)
+            safe_boundary(c,project,agent,handoff_request=request_id)
+            cc.require(not budget.latched(c),"service limit latched")
             old=c.execute("SELECT * FROM cl_generations WHERE request_id=?",(request_id,)).fetchone()
             if old is not None:
                 cc.require(old["project"]==project and old["agent"]==agent and old["generation"]==generation
                            and old["predecessor"]==predecessor and old["manifest_digest"]==d
                            and old["bootstrap"]==canonical(bootstrap) and old["checkpoint"]==canonical(checkpoint),
                            "request collision")
+                if old["state"] in PENDING:
+                    budget.require_handoff(c,project,agent,request_id)
                 return public(old)
             previous,_=active(c,project,agent)
             cc.require(previous["generation"]==predecessor and previous["role"]==role,
@@ -394,6 +399,7 @@ class ChatLifecycle:
                        "generation collision")
             cc.require(not c.execute("SELECT 1 FROM cl_generations WHERE project=? AND agent=? AND state IN ('PREPARED','STAGED','UNCERTAIN')",
                                      (project,agent)).fetchone(),"handoff already pending")
+            budget.reserve_handoff(c,project,agent,request_id,role,event["task_id"],watermark(c))
             return self._insert(c,project=project,agent=agent,request_id=request_id,generation=generation,
                 predecessor=predecessor,role=role,label=label,bootstrap=bootstrap,checkpoint=checkpoint,
                 manifest_digest=d,checkpoint_id=event["event_id"],checkpoint_seq=seq,route=None,
@@ -405,7 +411,9 @@ class ChatLifecycle:
         new=route_digest(fixture_url(successor_url))
         with self.q.db() as c:
             row=row_by_request(c,request_id)
-            safe_boundary(c,row["project"],row["agent"])
+            safe_boundary(c,row["project"],row["agent"],handoff_request=request_id)
+            cc.require(not budget.latched(c),"service limit latched")
+            budget.require_handoff(c,row["project"],row["agent"],request_id)
             previous,_=active(c,row["project"],row["agent"])
             cc.require(previous["generation"]==row["predecessor"],"predecessor changed")
             if row["state"]=="STAGED":
@@ -438,7 +446,7 @@ class ChatLifecycle:
         with self.q.db() as c:
             current=row_by_request(c,request_id)
             cc.require(dict(current)==row,"request changed during verification")
-            a=safe_boundary(c,row["project"],row["agent"])
+            a=safe_boundary(c,row["project"],row["agent"],handoff_request=request_id)
             cc.require(event is not None and row["manifest_digest"]==d
                        and approval.bootstrap_digest==d and approval.checkpoint_id==event["event_id"]
                        and approval.predecessor==row["predecessor"]
@@ -451,6 +459,8 @@ class ChatLifecycle:
                            and approval.old_route_digest==previous["route_digest"],"previous approval mismatch")
                 return public(current)
             cc.require(row["state"]=="STAGED","request not staged")
+            cc.require(not budget.latched(c),"service limit latched")
+            budget.require_handoff(c,row["project"],row["agent"],request_id)
             previous,old_url=active(c,row["project"],row["agent"])
             cc.require(previous["generation"]==row["predecessor"] and approval.old_route_digest==route_digest(old_url),
                        "predecessor binding changed")
@@ -468,6 +478,7 @@ class ChatLifecycle:
             c.execute("INSERT INTO log(event,action) VALUES(?,?)",(request_id,"lifecycle-handoff"))
             cc.require(resolve_generation(c,row["project"],row["agent"],new)==row["generation"],
                        "generation invariant")
+            budget.settle_handoff(c,row["project"],row["agent"],request_id)
             return public(row_by_request(c,request_id))
 
     def mark_uncertain(self,request_id):
@@ -479,6 +490,7 @@ class ChatLifecycle:
             from generation_ingress import deny_managed
             deny_managed(c,row["project"])
             cc.require(row["state"] in PENDING,"request already settled")
+            budget.require_handoff(c,row["project"],row["agent"],request_id)
             c.execute("UPDATE settings SET value='1' WHERE key='paused'")
             c.execute("UPDATE cl_generations SET state='UNCERTAIN',changed=? WHERE request_id=?",
                       (time.time(),request_id))
@@ -492,7 +504,7 @@ class ChatLifecycle:
         cc.require(operator_confirmed_no_external_effect is True,"explicit reconciliation required")
         with self.q.db() as c:
             row=row_by_request(c,request_id)
-            safe_boundary(c,row["project"],row["agent"])
+            safe_boundary(c,row["project"],row["agent"],handoff_request=request_id)
             cc.require(row["state"] in (*PENDING,"CANCELLED"),"cannot cancel committed handoff")
             previous=c.execute("SELECT * FROM cl_generations WHERE generation=? AND project=? AND agent=? AND state='ACTIVE'",
                                (row["predecessor"],row["project"],row["agent"])).fetchone()
@@ -500,8 +512,10 @@ class ChatLifecycle:
             cc.require(previous is not None and a is not None
                        and previous["route_digest"]==route_digest(a["url"]),"predecessor route changed")
             if row["state"]!="CANCELLED":
+                budget.require_handoff(c,row["project"],row["agent"],request_id)
                 c.execute("UPDATE cl_generations SET state='CANCELLED',changed=? WHERE request_id=?",
                           (time.time(),request_id))
+                budget.settle_handoff(c,row["project"],row["agent"],request_id,no_effect=True)
             return public(row_by_request(c,request_id))
 
     def status(self,request_id):

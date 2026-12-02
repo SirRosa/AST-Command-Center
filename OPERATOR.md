@@ -76,6 +76,11 @@ rozmowy nie są dopuszczalne dla nierozliczonego agenta. Dla aktywowanego
 strażnika panel pokazuje REZERWACJA obok logicznego IDLE do czasu końcowego
 potwierdzenia; nie jest to gotowość. Stan widoczny jest też w budget-status.
 Aktualny monitor fixture przyjmuje wyłącznie jawny, świeży i tożsamościowo
-zweryfikowany sygnał SERVICE_LIMIT. Automatyczna live detekcja końca
-generacji/ograniczenia i budżetowanie rzeczywistego bootstrapu/handoffu
+zweryfikowany sygnał SERVICE_LIMIT. Istniejący fixture-only lifecycle rezerwuje również miejsce przy PREPARED
+przed przygotowaniem następcy; rezerwacja pozostaje przy niepewności i
+znika dopiero przy atomowym cutover po potwierdzonym bootstrapie i
+nieaktywności albo anulowaniu po stwierdzeniu braku skutku. Nie można jej
+zwolnić zwykłym release ani anulowaniem ręcznego startu. PREPARED w pauzie
+nie zezwala na wysłanie wiadomości. Automatyczna live detekcja końca
+generacji/ograniczenia oraz rzeczywiste tworzenie i bootstrap/handoff
 wymagają późniejszej weryfikacji transportu; nie są dowiedzione tym pakietem.
