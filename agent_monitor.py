@@ -6,6 +6,7 @@ import time
 from typing import Callable, Protocol
 
 from command_center import Queue
+import turn_budget as budget
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,12 @@ class Monitor:
             obs = self.adapter.observe(target)
         except Exception:
             return None, started
+        # A trusted adapter may explicitly report an observed service limit.
+        # Unknown readiness/default false flags do not imply a limit.
+        if (isinstance(obs, Observation) and obs.target == target and obs.state == "SERVICE_LIMIT"
+                and obs.identity_verified is True and type(obs.observed_at) in (float,int)
+                and started <= obs.observed_at <= self.clock()):
+            self.queue.record_service_limit()
         return (obs if self._ready(obs, target, started) else None), started
 
     def _candidates(self):
