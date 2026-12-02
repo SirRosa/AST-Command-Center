@@ -20,3 +20,8 @@ User instruction: stop feature expansion, synthetic tests and additional install
 ## Decision and handoff
 
 The remaining work is not more packaging or synthetic feature development. Minimal next gate is a genuinely authorized deployment and real transport/readiness contract; existing code then needs only shared-runtime integration and real finite acceptance. The conditional Chrome permission gesture is the only concrete browser consent step identified, not a confirmed missing or sufficient configuration. No confirmed user action presently resolves both authorization and missing live runtime; do not require another routine "continue" or suggest unsupported settings. Status BLOCKED_UNRESOLVED (deployment/live authorization), LIVE_INTEGRATION_NOT_IMPLEMENTED, REAL_SELF_HOSTING_NOT_RUN. No code change or new tests. This report does not declare a blanket ReMCP outage/ban or claim any new failure.
+
+
+## User correction — Chrome permission already granted
+
+User explicitly confirms the site permission has been granted for a long time. Supplied Chrome extension details screenshot shows Command Center — passive tab monitor enabled, version 0.1.6, site-access master switch enabled and both expected origins listed. Treat Chrome consent as USER_CONFIRMED_ALREADY_GRANTED, not a pending user action. Screenshot is not a fresh programmatic permissions.contains check, nor proof of V017 installation. Do not request repeating the grant or treat Chrome consent as the deployment blocker. Loaded V016 confirmed visually; remaining unresolved gates are authorized V017 deployment and missing real shared-runtime integration. No host mutation, no new test.
