@@ -1,0 +1,29 @@
+name: CC-A4 temporary endpoint fixture
+on:
+  push:
+    branches: [work/cc-a3-transport-poc]
+    paths:
+      - 'transports/mv3_passive/temporary_protocol.py'
+      - 'transports/mv3_passive/test_temporary_protocol.py'
+      - 'transports/mv3_passive/run_samewindow.py'
+      - '.github/workflows/cc-a4-temporary-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  endpoint-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exact checkout
+        run: |
+          echo "TESTED_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Finite controller endpoints on data fixtures
+        run: python -B -m unittest -v transports.mv3_passive.test_temporary_protocol.EndpointTests

@@ -59,6 +59,24 @@ class ScopedSession(RegisteredSession):
         self.event=e;self.offered=False
         super().__init__(installation,registry,PROJECT,e["recipient"],timeout=20)
     def _handle(self,path,d):
+        # Existing broker route dispatch; deliberately fixture-only and
+        # never installed by the ordinary live runner.
+        from transports.mv3_passive.temporary_protocol import PATHS, TemporaryFixtureProtocol
+        if path in PATHS:
+            with self.cv:
+                fixture=getattr(self,"temporary_fixture",None)
+                if self.closed or type(fixture) is not TemporaryFixtureProtocol:
+                    return {"accepted":False} if path=="/temporary-closed" else {}
+                if (self.project,self.recipient,self.route)!=(fixture.project,fixture.recipient,fixture.route):
+                    return {"accepted":False} if path=="/temporary-closed" else {}
+                result=fixture.handle(path,d)
+                if path=="/temporary-offer" and result:
+                    self.offered=True
+                    self._contacts+=1
+                return result
+        if getattr(self,"temporary_fixture",None) is not None:
+            # Synthetic endpoint test must never expose legacy send paths.
+            raise ValueError("TEMP_FIXTURE_NO_TRANSPORT")
         if path=="/test-target":
             with self.cv:
                 if d!={} or self.closed or self.offered or self.taken or not self._route_ok():return {}
