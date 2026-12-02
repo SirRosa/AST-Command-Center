@@ -36,14 +36,20 @@ def esc(value):
     return html.escape(str(value if value is not None else ""), quote=True)
 
 class Operator:
-    def __init__(self, home, fixture=False, *, fixture_adapter=None,
+    def __init__(self, home, fixture=False, *, fixture_adapter=None, fixture_sources=None,
                  fixture_turn_end=None, fixture_lifecycle_clear=None):
         # Internal disposable-fixture injection only. No CLI, HTTP or
         # persisted setting enables external execution. Live stays closed.
-        injected=any(x is not None for x in (fixture_adapter,fixture_turn_end,fixture_lifecycle_clear))
-        require(not injected or (fixture is True and fixture_adapter is not None
+        injected=any(x is not None for x in (fixture_adapter,fixture_sources,fixture_turn_end,fixture_lifecycle_clear))
+        require(not injected or (fixture is True
+                and ((fixture_adapter is None)!=(fixture_sources is None))
                 and callable(fixture_turn_end) and callable(fixture_lifecycle_clear)),
                 "only complete, explicitly isolated fixture transport is supported")
+        if fixture_sources is not None:
+            require(type(fixture_sources) is dict
+                    and set(fixture_sources)=={"observe_fixture","bind_fixture","invoke_fixture","receipt_fixture"}
+                    and all(callable(v) for v in fixture_sources.values()),
+                    "exact fixture source set required")
         self.home = Path(home)
         self.home.mkdir(parents=True, exist_ok=True)
         self.fixture = fixture
@@ -54,6 +60,11 @@ class Operator:
         self.lock = threading.RLock()
         self.poll_status = {}
         self.stop = threading.Event()
+        if fixture_sources is not None:
+            from cc_shared_transport import SharedMV3Adapter
+            # The C2 adapter is composed here AFTER the sole Queue is opened.
+            # No public constructor path installs a real browser source.
+            fixture_adapter=SharedMV3Adapter(self.q,fixture_only=True,**fixture_sources)
         self.dispatcher = Monitor(self.q, fixture_adapter, fixture=injected,
             resume_hooks=QueueResumeHooks(fixture_lifecycle_clear) if injected else None,
             fixture_turn_end=fixture_turn_end)

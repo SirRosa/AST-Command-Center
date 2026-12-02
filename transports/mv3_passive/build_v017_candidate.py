@@ -55,6 +55,7 @@ SHARED_CORE = (
     "cc_monitor_adapter.py",
     "cc_mv3_bridge.py",
     "cc_requests.py",
+    "cc_shared_transport.py",
     "chat_lifecycle.py",
     "command_center.py",
     "context_telemetry.py",

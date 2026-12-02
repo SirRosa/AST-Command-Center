@@ -6,6 +6,8 @@ on:
       - 'turn_budget.py'
       - 'command_center.py'
       - 'agent_monitor.py'
+      - 'cc_shared_transport.py'
+      - 'test_cc_shared_transport.py'
       - 'cc_requests.py'
       - 'agent_control.py'
       - 'send_message.py'
@@ -40,7 +42,7 @@ jobs:
       - name: C2 canonical renderer integration on shared candidate
         run: python -B -m unittest -v test_c2_self_hosting_renderer
       - name: Shared fixture monitor self-hosting cycle
-        run: python -B -m unittest -v test_self_hosting_monitor
+        run: python -B -m unittest -v test_self_hosting_monitor test_cc_shared_transport
       - name: Existing panel and budget actions on the same isolated Queue
         run: python -B -m unittest -v test_operator_panel
       - name: Existing fixture lifecycle regression on changed reservation boundary

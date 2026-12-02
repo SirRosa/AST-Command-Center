@@ -18,6 +18,8 @@ import command_center as cc
 from agent_monitor import Monitor, QueueResumeHooks, Observation, Delivery, FixtureTurnEnd
 from cc_requests import route_digest
 from operator_panel import Operator, exclusive_home
+from cc_shared_transport import SharedMV3Adapter, TransportBinding, FixtureReceipt
+from agent_monitor import Target
 from agent_control import DB, CONFIG, POLICY
 import send_message
 import resume_agent
@@ -404,3 +406,62 @@ class SelfHostingMonitorTests(unittest.TestCase):
                      fixture_turn_end=self.adapter.ended,fixture_lifecycle_clear=lambda obs:True)
         with self.assertRaises(ValueError):
             Operator(self.home,fixture=True,fixture_adapter=self.adapter)
+
+
+    def test_operator_composes_c2_adapter_on_same_queue_and_resumes(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        self.adapter.ready["CC-3"]=False
+        grants={a:TransportBinding(Target(P,a,u),self.adapter.generation[a],h*32,time.monotonic()+120,True)
+                for a,u,h in (("A5",W,"a"),("CC-3",C,"b"))}
+        observed={}
+        def binding(target,generation):
+            return grants.get(target.agent)
+        def invoke(cmd,authorize):
+            if not authorize():
+                return dict(taken=True,status="NOT_SENT",result=dict(status="NOT_SENT",
+                    reason="PRECONDITION_FAILED",compositionAttempted=False,sendInvoked=False,background=None))
+            # Independent disposable fixture ground truth, not a live input.
+            with op.q.db() as c:
+                lease=c.execute("SELECT lease FROM events WHERE id=?",(cmd.event_id,)).fetchone()[0]
+            target=cmd.target
+            generation=self.adapter.generation[target.agent]
+            self.adapter.receipts[cmd.event_id]=(target,generation)
+            self.adapter.deliveries.append(cmd.event_id)
+            self.adapter.ready[target.agent]=False
+            observed[cmd.event_id]=FixtureReceipt(target,generation,cmd.event_id,cmd.correlation_id,
+                lease,hashlib.sha256(cmd.prompt.encode()).hexdigest(),time.monotonic(),True)
+            return dict(taken=True,status="INPUT_ACTION_CONFIRMED",result=dict(
+                status="INPUT_ACTION_CONFIRMED",reason="SEND_CLICK_RETURNED",compositionAttempted=True,
+                sendInvoked=True,background=True))
+        sources=dict(observe_fixture=self.adapter.observe,bind_fixture=binding,
+                     invoke_fixture=invoke,receipt_fixture=lambda expected:observed.get(expected.event_id))
+        def wait_event(predicate):
+            deadline=time.monotonic()+5
+            while time.monotonic()<deadline:
+                rows=op.q.state()["events"]
+                for row in rows:
+                    if predicate(row):return row
+                time.sleep(.02)
+            self.fail("expected state not reached")
+        with exclusive_home(self.home):
+            op=Operator(self.home,fixture=True,fixture_sources=sources,
+                        fixture_turn_end=self.adapter.ended,fixture_lifecycle_clear=lambda obs:True)
+            self.assertIsInstance(op.dispatcher.adapter,SharedMV3Adapter)
+            self.assertIs(op.dispatcher.adapter.queue,op.q)
+            self.assertIs(op.dispatcher.queue,op.q)
+            with patch.object(op,"poll_all"):
+                with op.running():
+                    op.q.pause(False)
+                    wait_event(lambda row:row["id"]=="initial" and row["state"]=="DELIVERED")
+                    self.checkpoint(1,"turn0")
+                    self.assertEqual(op.q.turn_budget_status()["active"],1)
+                    self.adapter.end("A5","initial","turn0")
+                    resumed=wait_event(lambda row:row["id"].startswith(cc.LOCAL_RESUME_PREFIX)
+                                      and row["state"]=="DELIVERED")
+                    self.assertEqual(self.adapter.deliveries,["initial",resumed["id"]])
+                    self.assertEqual(op.q.turn_budget_status()["active"],1)
+                    self.assertFalse((self.home/"queue.sqlite3").exists())
+            self.assertFalse(op._runtime_thread.is_alive())
+        with self.assertRaises(ValueError):
+            Operator(self.home,fixture_sources=sources,fixture_turn_end=self.adapter.ended,
+                     fixture_lifecycle_clear=lambda obs:True)
