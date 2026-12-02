@@ -5,6 +5,8 @@ on:
     paths:
       - 'transports/mv3_passive/build_v017_candidate.py'
       - 'transports/mv3_passive/run_temporary.py'
+      - 'transports/mv3_passive/stage_v017.py'
+      - 'transports/mv3_passive/test_stage_v017.py'
       - '.github/workflows/cc-a4-v017-candidate.yml'
 permissions:
   contents: read
@@ -14,6 +16,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -38,6 +42,8 @@ jobs:
               assert local_routes(p,root)=={r['id']:r['route'] for r in routes}
           print('A3_ROUTE_FORMAT_PASS')
           PY
+      - name: Exact A3 payload update and rollback on a disposable directory
+        run: python -B -m unittest -v transports.mv3_passive.test_stage_v017
       - name: Build exact candidate payload (no installation)
         run: |
           echo "TESTED_SHA=$(git rev-parse HEAD)"
