@@ -202,9 +202,11 @@ class InitialAddress:
         rd = route_digest(url)
         with self._q.db() as c:
             _initial_boundary(c, t)
+            before = c.total_changes
             cc.require(_fresh(candidate.observed_at_ms, int(time.time()*1000))
                        and self._confirm(c, t, candidate) is True,
                        "SELF_ADDRESS_COMPLETION_UNVERIFIED")
+            cc.require(c.total_changes == before, "SELF_ADDRESS_VERIFIER_MUTATED_QUEUE")
             # Check again after the verifier; it must not mutate the queue.
             _initial_boundary(c, t)
             cc.require(_fresh(candidate.observed_at_ms, int(time.time()*1000)),
