@@ -9,6 +9,7 @@ on:
       - 'transports/mv3_passive/run_temporary.py'
       - 'transports/mv3_passive/stage_v017.py'
       - 'transports/mv3_passive/test_stage_v017.py'
+      - 'transports/mv3_passive/test_temporary_controller_integration.py'
       - '.github/workflows/cc-a4-v017-candidate.yml'
 permissions:
   contents: read
@@ -50,6 +51,8 @@ jobs:
           node --test transports/mv3_passive/test_registered_absence.cjs
       - name: Exact A3 payload update and rollback on a disposable directory
         run: python -B -m unittest -v transports.mv3_passive.test_stage_v017
+      - name: Three-hop assembled controller integration (isolated loopback and synthetic Git)
+        run: python -B -m unittest -v transports.mv3_passive.test_temporary_controller_integration
       - name: Build exact candidate payload (no installation)
         run: |
           echo "TESTED_SHA=$(git rev-parse HEAD)"
