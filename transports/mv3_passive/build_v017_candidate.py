@@ -27,6 +27,7 @@ V016 = {
 CONTROLLER = (
     "transports/mv3_passive/run_samewindow.py",
     "transports/mv3_passive/temporary_protocol.py",
+    "transports/mv3_passive/run_temporary.py",
     "transports/mv3_passive/completion_scope.json",
     "transports/mv3_passive/completion_scope.cjs",
     "transports/mv3_passive/completion_snapshot.py",
@@ -59,7 +60,7 @@ def build(destination):
     index = {
         "version": "0.1.7",
         "status": "CANDIDATE_NOT_DEPLOYABLE_LIVE",
-        "controller": "FIXTURE_ONLY",
+        "controller": "FINITE_PILOT_CANDIDATE_NOT_RUNTIME_VERIFIED",
         "install_base_git_blobs": V016,
         "payload_git_blobs": PAYLOAD,
         "preserve_local": ["extension/routes.js", "extension/config.js", "local.json"],

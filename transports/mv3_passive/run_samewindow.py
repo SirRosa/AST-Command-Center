@@ -149,8 +149,13 @@ if __name__=="__main__":
     a=s.add_parser("run");a.add_argument("installation",type=Path);a.add_argument("event",type=Path);a.add_argument("--prior-receipt",type=Path)
     a=s.add_parser("review",help="read-only completion diagnostic; trusted head required")
     a.add_argument("checkout",type=Path);a.add_argument("trusted_head");a.add_argument("event_id");a.add_argument("pins",nargs=5)
+    a=s.add_parser("run-temporary",help="explicit finite V017 candidate; no automatic recovery")
+    a.add_argument("installation",type=Path);a.add_argument("local_routes",type=Path);a.add_argument("checkout",type=Path)
     v=p.parse_args()
-    if v.action=="setup":setup(v.root,v.local_routes)
+    if v.action=="run-temporary":
+        from transports.mv3_passive.run_temporary import run_pilot
+        run_pilot(v.root,v.installation,v.local_routes,v.checkout)
+    elif v.action=="setup":setup(v.root,v.local_routes)
     elif v.action=="review":
         from transports.mv3_passive.completion_pin_reader import review_pinned_completion
         result=review_pinned_completion(v.checkout,v.trusted_head,v.root/"queue.sqlite3",v.event_id,v.pins)

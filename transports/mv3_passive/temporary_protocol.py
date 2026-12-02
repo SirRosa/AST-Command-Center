@@ -41,7 +41,8 @@ class TemporaryFixtureProtocol:
             raise ValueError("TEMP_FIXTURE_SCOPE")
         self.project, self.prefix, self.scope = bound
         self.recipient = self.scope[event_id][1]
-        self.route = ROUTES[self.recipient]
+        self.routes = dict(ROUTES)
+        self.route = self.routes[self.recipient]
         self.correlation = event_id + "-turn"
         self.checkout = Path(checkout).resolve(strict=True)
         self.trusted_head = trusted_head
@@ -50,7 +51,8 @@ class TemporaryFixtureProtocol:
         self.lock = threading.RLock()
         self.stage = "NEW"
         self.event_body = None
-        self.marker = self.root / "temporary-owner.json"
+        self.marker_dir = self.root
+        self.marker = self.marker_dir / "temporary-owner.json"
         self.receipt_pin = None
         self.release_pin = None
 
@@ -92,7 +94,7 @@ class TemporaryFixtureProtocol:
                     "SELECT id,url,state,correlation FROM agents WHERE project=?", (self.project,))}
                 if set(agents) != {"A", "B", "CONTROL"}:
                     return None
-                expected_routes = {**ROUTES, "CONTROL": "http://127.0.0.1:8765/fixture/control"}
+                expected_routes = {**self.routes, "CONTROL": "http://127.0.0.1:8765/fixture/control"}
                 if any(agents[k]["url"] != v for k,v in expected_routes.items()):
                     return None
                 a = agents[self.recipient]
@@ -149,7 +151,7 @@ class TemporaryFixtureProtocol:
                 self.stage = "BLOCKED"
                 return False
             try:
-                self._mark(self.root/"temporary-input.json", "INPUT_OBSERVED")
+                self._mark(self.marker_dir/"temporary-input.json", "INPUT_OBSERVED")
             except OSError:
                 self.stage = "BLOCKED"
                 return False
@@ -180,7 +182,7 @@ class TemporaryFixtureProtocol:
                 or q["agent"]["correlation"] is not None or q["resourceLocks"]):
             return {}
         try:
-            self._mark(self.root/"temporary-close-issued.json", "CLOSE_ISSUED")
+            self._mark(self.marker_dir/"temporary-close-issued.json", "CLOSE_ISSUED")
         except OSError:
             self.stage = "BLOCKED"
             return {}
@@ -199,7 +201,7 @@ class TemporaryFixtureProtocol:
         # This is fixture client acknowledgement only, not native proof.
         # Keep the global blocking owner marker even after ACK.
         try:
-            self._mark(self.root/"temporary-closed-ack.json", "CLOSED_ACK_RECORDED")
+            self._mark(self.marker_dir/"temporary-closed-ack.json", "CLOSED_ACK_RECORDED")
         except OSError:
             self.stage = "BLOCKED"
             return {"accepted": False}
