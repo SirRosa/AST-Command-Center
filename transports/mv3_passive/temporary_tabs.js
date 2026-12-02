@@ -74,13 +74,20 @@ async function ownedReady(owner,origin){
  }
  return false;
 }
+// The pilot starts each hop with neither registered conversation open.
+// A pre-existing tab is user-owned, never adopted or closed.
+function registeredTabPresent(tabs,allowlist){
+ const wanted=new Set(allowlist.map(x=>x.route));
+ return tabs.some(t=>wanted.has(t.url)||wanted.has(t.pendingUrl));
+}
 async function openTemporary(o,allowlist,origin){
  if(!dynamicOffer(o,allowlist)||!await chrome.permissions.contains(origin))return "TEMP_OFFER_REJECTED";
  const seen=await tempRead(SEEN_KEY)||{};
  if(Object.hasOwn(seen,o.event_id)||await tempRead(TEMP_KEY))return "TEMP_PRIOR_ATTEMPT";
  // Never adopt or duplicate a pre-existing user tab.
- const existing=(await chrome.tabs.query({url:[o.route]})).filter(t=>t.url===o.route||t.pendingUrl===o.route);
- if(existing.length)return "TEMP_EXISTING_TAB_NO_ACTION";
+ const patterns=allowlist.map(x=>x.route);
+ const existing=await chrome.tabs.query({url:patterns});
+ if(registeredTabPresent(existing,allowlist))return "TEMP_EXISTING_TAB_NO_ACTION";
  const windows=(await chrome.windows.getAll({windowTypes:["normal"]})).filter(x=>x.type==="normal"&&x.incognito===false&&Number.isInteger(x.id));
  if(windows.length!==1)return "TEMP_WINDOW_AMBIGUOUS";
  let owner={...o,windowId:windows[0].id,tabId:null,documentId:null,state:"OPENING",request_id:null};
@@ -90,8 +97,8 @@ async function openTemporary(o,allowlist,origin){
  await tempWrite(SEEN_KEY,seen);await tempWrite(TEMP_KEY,owner);
  try{
   if(!await chrome.permissions.contains(origin))throw Error("PERMISSION_LOST");
-  const check=(await chrome.tabs.query({url:[o.route]})).filter(t=>t.url===o.route||t.pendingUrl===o.route);
-  if(check.length)throw Error("ROUTE_BECAME_PRESENT");
+  const check=await chrome.tabs.query({url:patterns});
+  if(registeredTabPresent(check,allowlist))throw Error("ROUTE_BECAME_PRESENT");
   const tab=await chrome.tabs.create({windowId:owner.windowId,url:o.route,active:false});
   if(!Number.isInteger(tab.id)||tab.windowId!==owner.windowId)throw Error("CREATE_UNVERIFIED");
   owner={...owner,tabId:tab.id,state:"OPENED"};await tempWrite(TEMP_KEY,owner);
@@ -124,7 +131,7 @@ function validCloseProof(p,owner){
  return p&&Object.keys(p).sort().join(",")==="correlation_id,event_id,nonce,project,receipt_commit,recipient,release_commit,route"&&
  p.project===owner.project&&p.recipient===owner.recipient&&p.event_id===owner.event_id&&p.correlation_id===owner.correlation_id&&p.route===owner.route&&p.nonce===owner.nonce&&hex40(p.receipt_commit)&&hex40(p.release_commit)&&p.receipt_commit!==p.release_commit;
 }
-async function closeTemporary(owner,proof,origin){
+async function closeTemporary(owner,proof,origin,allowlist){
  if(owner?.state!=="SENT"||!owner.documentId||!validHex(owner.request_id,32)||!validCloseProof(proof,owner))return "TEMP_CLOSE_PROOF_REJECTED";
  let removalRequested=false;
  try{
@@ -149,6 +156,11 @@ async function closeTemporary(owner,proof,origin){
   await chrome.tabs.remove(owner.tabId);
   if(!pendingRemoval.confirmed)return "TEMP_CLOSE_UNVERIFIED";
   await tempWrite(TEMP_KEY,{...owner,state:"CLOSED_PENDING_ACK"});
+  // Native removal proves only our own tab was removed. Do not claim a
+  // completed temporary cycle if another registered tab is now present.
+  // Leave the blocking tombstone and never touch the other tab.
+  if(registeredTabPresent(await chrome.tabs.query({url:allowlist.map(x=>x.route)}),allowlist))
+   return "TEMP_CLOSE_SCOPE_CHANGED";
  }catch(_){return removalRequested?"TEMP_CLOSE_UNVERIFIED":"TEMP_CLOSE_BLOCKED_KEEP_TAB";}
  finally{pendingRemoval=null;}
  // Ownership stays as a blocking tombstone until explicit broker ACK.
@@ -167,7 +179,7 @@ async function temporaryCycle(allowlist,origin){
   if(owner.state!=="SENT")return "TEMP_BLOCKED_PRIOR_STATE";
   let proof;try{proof=await testRpc("/temporary-close",{});}catch(_){return "TEMP_AWAITING_RELEASE";}
   if(!validCloseProof(proof,owner))return "TEMP_AWAITING_RELEASE";
-  return closeTemporary(owner,proof,origin);
+  return closeTemporary(owner,proof,origin,allowlist);
  }
  let offer;try{offer=await testRpc("/temporary-offer",{});}catch(_){return null;}
  if(!dynamicOffer(offer,allowlist))return null;
