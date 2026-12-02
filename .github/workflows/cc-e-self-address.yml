@@ -1,0 +1,35 @@
+name: CC-E self address (offline scope)
+on:
+  push:
+    branches: [work/cc-e-self-address]
+    paths:
+      - 'self_address.py'
+      - 'chat_lifecycle.py'
+      - 'agent_control.py'
+      - 'test_self_address.py'
+      - 'transports/mv3_passive/self_address.js'
+      - 'transports/mv3_passive/test_self_address.cjs'
+      - '.github/workflows/cc-e-self-address.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify tested pin
+        run: |
+          echo "TESTED_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Existing registry and scoped credential integration
+        run: python -B -m unittest -v test_self_address test_chat_lifecycle test_agent_control
+      - name: Exact browser ownership candidate (synthetic Chrome API)
+        run: node --test transports/mv3_passive/test_self_address.cjs
