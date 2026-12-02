@@ -28,7 +28,21 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Global role, capacity, recovery and service-limit acceptance (fixture)
         run: python -B -m unittest -v test_turn_budget
-      - name: Changed Queue and authorization surfaces (no live or browser)
-        run: python -B -m unittest -v test_command_center test_turn_cycle test_recovery test_resources test_agent_monitor test_cc_requests test_generation_turns test_turn_surface_integration test_cc_mv3_bridge
       - name: Existing finite V017 controller on changed Queue with budget disabled
         run: python -B -m unittest -v transports.mv3_passive.test_temporary_controller_integration
+  windows-regression:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify tested SHA
+        shell: pwsh
+        run: |
+          $actual = git rev-parse HEAD
+          Write-Host "TESTED_SHA=$actual"
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+      - name: Changed Queue and authorization surfaces (Windows paths, no live or browser)
+        run: python -B -m unittest -v test_command_center test_turn_cycle test_recovery test_resources test_agent_monitor test_cc_requests test_generation_turns test_turn_surface_integration test_cc_mv3_bridge

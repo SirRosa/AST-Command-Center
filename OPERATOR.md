@@ -27,3 +27,49 @@ Dla przyszłego PWG v3 Dyrygent ustala project_id, agent_id, zaufaną gałąź i
 ## Odbiór
 `py -3.11 -B -m unittest -v test_operator_panel test_command_center test_resources test_recovery test_turn_cycle`
 Testy używają izolowanych tymczasowych baz, portów i fikcyjnych rozmów. Nie są dowodem komunikacji rzeczywistej. Dyrygent: po integracji uruchom panel, zarejestruj dwie istniejące rozmowy testowe i jedno odrębne zaufane źródło; przeprowadź jedno ręczne zadanie i raport zwalniający turę, sprawdź zmianę stanów oraz odsłuch wybranego WAV. Nie używaj starego POC ani produkcji PWG do odbioru.
+
+
+## Globalny budżet tur — kandydat CC-A5 (fixture / ręcznie nadzorowany)
+
+Nowy strażnik działa w tej samej bazie Queue; nie jest drugim dispatcherem.
+Nie zmienia istniejącej instalacji V017 ani nie uruchamia żadnej rozmowy.
+Przed przyszłym autonomicznym pilotażem wymagany jest jego odbiór i
+wyłączny aktualny checkout wszystkich klientów bazy. Nie mieszaj starego
+kodu z bazą, na której włączono strażnik. Domyślne legacy/manual-only pozostaje
+niezmienione; nie uznawaj wyłączonego strażnika za gotowość autonomiczną.
+
+W wyłącznym, zapauzowanym, rozliczonym checkoutcie (najpierw izolowanym)
+używaj istniejącego `command_center.py --home <katalog-tej-samej-bazy>`:
+
+- `budget-role PROJECT AGENT conductor|executor|tester` — przypisanie ról
+  zarejestrowanym członkom. Nadawca techniczny bez roli nie może dostać tury.
+- `budget-enable --max-active 6` — globalnie do sześciu (można mniej);
+  role maks. 1/4/1 łącznie we wszystkich projektach, nie per projekt.
+- `budget-status` — stan budżetu i rezerwacje bez adresów rozmów.
+- `budget-manual-start PROJECT AGENT CORRELATION TASK --confirmed` —
+  przed ręcznym uruchomieniem zarejestrowanego członka zespołu. Zarezerwuj
+  świeżą korelację i tę samą wartość przekaż w rzeczywistej turze; w razie
+  odmowy rezerwacji nie wysyłaj. Prywatne niezależne rozmowy nie podlegają
+  rejestracji. Nie uruchamiaj drugi raz tej samej niepewnej tury.
+- `budget-confirm-end PROJECT AGENT CORRELATION --confirmed` — dopiero po
+  dokładnym release v2 (ta sama korelacja i zadanie), rozliczonej dostawie
+  oraz niezależnym sprawdzeniu, że rzeczywista tura przestała generować.
+  Sam commit, czas lub IDLE nie zwalniają miejsca ani zasobu.
+- `budget-manual-cancel PROJECT AGENT CORRELATION --confirmed` — wyłącznie
+  w PAUSED po pozytywnym ustaleniu, że zarezerwowany ręczny start nie miał
+  efektu. Zwykłe niepewne zadania nadal rozlicza istniejące reconcile.
+- `service-limit` — trwała globalna pauza po rzeczywistym sygnale limitu.
+  `service-clear --confirmed` dopiero po niezależnym potwierdzeniu ustania
+  ograniczenia; pozostawia PAUSED. Oddzielne `resume` to świadoma decyzja,
+  nie automatyczne ponowienie. Nie obchodź ograniczenia inną kartą/chatem.
+
+Rezerwacja powstaje atomowo w istniejącym Queue.claim, także dla resume i
+jawnej zarządzanej tury fixture; ręczny start korzysta z tego samego budżetu.
+Po restarcie niepewna rezerwacja pozostaje zajęta. Zmiana ról i przejęcie
+rozmowy nie są dopuszczalne dla nierozliczonego agenta. Dla aktywowanego
+strażnika istniejące formularze mogą pokazać logiczne IDLE przed końcowym
+potwierdzeniem; nie jest to gotowość — sprawdzaj budget-status.
+Aktualny monitor fixture przyjmuje wyłącznie jawny, świeży i tożsamościowo
+zweryfikowany sygnał SERVICE_LIMIT. Automatyczna live detekcja końca
+generacji/ograniczenia i budżetowanie rzeczywistego bootstrapu/handoffu
+wymagają późniejszej weryfikacji transportu; nie są dowiedzione tym pakietem.

@@ -335,12 +335,17 @@ class Queue:
     def state(self):
         from generation_ingress import managed
         with self.db() as c:
-            return {"paused":c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1",
+            result={"paused":budget.paused(c),
               "agents":[dict(x) for x in c.execute("SELECT project,id,state,correlation FROM agents ORDER BY project,id")],
-              "targets":[x["url"] for x in c.execute("SELECT project,url FROM agents WHERE state='IDLE'") if not managed(c,x["project"])],
+              "targets":[x["url"] for x in c.execute("SELECT project,id,url FROM agents WHERE state='IDLE'")
+                         if not managed(c,x["project"]) and (not budget.cap(c) or (
+                             budget.role_for(c,x["project"],x["id"]) is not None
+                             and budget.active(c,x["project"],x["id"]) is None))],
               "paused_projects":[x[0] for x in c.execute("SELECT project FROM project_pauses ORDER BY project")],
               "resource_locks":[dict(x) for x in c.execute("SELECT * FROM resource_locks ORDER BY resource")],
               "events":[dict(x) for x in c.execute("SELECT id,project,recipient,state,detail FROM events ORDER BY seq DESC LIMIT 100")]}
+            if budget.cap(c) or budget.latched(c):result["turn_budget"]=budget.status(c)
+            return result
 
 def prompt(e,*,reference_format="url"):
     from urllib.parse import quote

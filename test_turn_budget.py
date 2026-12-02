@@ -103,6 +103,8 @@ class BudgetTests(unittest.TestCase):
             self.q.confirm_turn_end("P","W1",corr,operator_confirmed_inactive=True)
         self.end("P","W1",corr,eid="right-task",confirm=False)
         self.assertEqual(self.states()["active"],1)
+        self.assertNotIn(self.urls["P","W1"],self.q.state()["targets"])
+        self.assertEqual(self.q.state()["turn_budget"]["active"],1)
         self.assertEqual(next(a for a in self.q.state()["agents"] if a["id"]=="W1")["state"],"IDLE")
         self.assertEqual(len(self.q.state()["resource_locks"]),1)
         another=self.enqueue("Q","W3")
@@ -262,6 +264,47 @@ class BudgetTests(unittest.TestCase):
             rc=json.loads(c.execute("SELECT body FROM events WHERE id=?",(rid,)).fetchone()[0])["correlation_id"]
         self.end("P","W1",rc,eid="resume-release")
         self.assertEqual(self.states()["active"],0)
+
+
+# Reuse exact existing Git/admission helpers, not their previously accepted
+# test methods. Exercise the new budget at the managed turn boundary.
+import test_generation_turns as managed_fixture
+
+class ManagedBudgetTests(unittest.TestCase):
+    setUp=managed_fixture.TurnTests.setUp
+    git=managed_fixture.TurnTests.git
+    publish=managed_fixture.TurnTests.publish
+    make_grant=managed_fixture.TurnTests.make_grant
+    write_policy=managed_fixture.TurnTests.write_policy
+    write_source=managed_fixture.TurnTests.write_source
+    cli=managed_fixture.TurnTests.cli
+    init_turns=managed_fixture.TurnTests.init_turns
+    event=managed_fixture.TurnTests.event
+    send=managed_fixture.TurnTests.send
+    claim=managed_fixture.TurnTests.claim
+    finish=managed_fixture.TurnTests.finish
+    release=managed_fixture.TurnTests.release
+    states=managed_fixture.TurnTests.states
+
+    def test_pinned_managed_release_still_holds_reservation_and_resource(self):
+        self.init_turns()
+        self.q.set_turn_role("P","C","conductor")
+        self.q.set_turn_role("P","W","executor")
+        self.q.enable_turn_budget(1)
+        _,ref=self.event("task")
+        self.assertEqual(self.send(ref)[1]["result"],"ACCEPTED")
+        self.q.pause(False)
+        j=self.claim()
+        self.assertIsNotNone(j)
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        _,res=self.release(j)
+        self.assertEqual(res[1]["result"],"ACCEPTED")
+        self.finish(j,"SENT")
+        self.assertEqual(self.states(),("IDLE","DELIVERED",1))
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.q.confirm_turn_end("P","W","corr-task",operator_confirmed_inactive=True)
+        self.assertEqual(self.states(),("IDLE","DELIVERED",0))
+        self.assertEqual(self.q.turn_budget_status()["active"],0)
 
 
 if __name__=="__main__":
