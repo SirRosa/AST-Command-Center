@@ -15,6 +15,7 @@ from urllib.parse import parse_qs
 
 from command_center import HOME, ID, REPO, Queue, git, poll, require, play_notices
 import turn_budget as budget
+from agent_monitor import Monitor, QueueResumeHooks, Tick
 
 PORT = 8876
 CSS = """body{font:15px system-ui,sans-serif;background:#111827;color:#e5e7eb;margin:0}
@@ -35,7 +36,14 @@ def esc(value):
     return html.escape(str(value if value is not None else ""), quote=True)
 
 class Operator:
-    def __init__(self, home, fixture=False):
+    def __init__(self, home, fixture=False, *, fixture_adapter=None,
+                 fixture_turn_end=None, fixture_lifecycle_clear=None):
+        # Internal disposable-fixture injection only. No CLI, HTTP or
+        # persisted setting enables external execution. Live stays closed.
+        injected=any(x is not None for x in (fixture_adapter,fixture_turn_end,fixture_lifecycle_clear))
+        require(not injected or (fixture is True and fixture_adapter is not None
+                and callable(fixture_turn_end) and callable(fixture_lifecycle_clear)),
+                "only complete, explicitly isolated fixture transport is supported")
         self.home = Path(home)
         self.home.mkdir(parents=True, exist_ok=True)
         self.fixture = fixture
@@ -46,6 +54,13 @@ class Operator:
         self.lock = threading.RLock()
         self.poll_status = {}
         self.stop = threading.Event()
+        self.dispatcher = Monitor(self.q, fixture_adapter, fixture=injected,
+            resume_hooks=QueueResumeHooks(fixture_lifecycle_clear) if injected else None,
+            fixture_turn_end=fixture_turn_end)
+        self._fixture_dispatch=injected
+        self._runtime_lock=threading.Lock()
+        self._runtime_thread=None
+        self._runtime_status=Tick("MANUAL_ONLY" if not injected else "STOPPED")
 
     def save(self):
         tmp = self.config_path.with_suffix(".tmp")
@@ -87,9 +102,54 @@ class Operator:
                     self.poll_status["voice"] = {"error": "voice unavailable"}
 
     def monitor(self):
-        while not self.stop.is_set():
-            self.poll_all()
-            self.stop.wait(30)
+        # One loop owns Git polling and the existing dispatcher. In normal
+        # mode tick is MANUAL_ONLY; no adapter/observation is invoked.
+        next_poll=0.0
+        terminal={"RECONCILE_REQUIRED","RESUME_POLICY_ERROR","BUDGET_REQUIRED"}
+        try:
+            while not self.stop.is_set():
+                now=time.monotonic()
+                if now>=next_poll:
+                    self.poll_all()
+                    next_poll=time.monotonic()+30
+                if self.stop.is_set():
+                    break
+                tick=self.dispatcher.tick()
+                self._runtime_status=tick
+                if tick.status in terminal:
+                    self.q.pause(True)
+                    return
+                self.stop.wait(0.1 if self._fixture_dispatch else max(0.1,next_poll-time.monotonic()))
+        except Exception:
+            self._runtime_status=Tick("RECONCILE_REQUIRED")
+            self.q.pause(True)
+
+    @contextlib.contextmanager
+    def running(self):
+        """Caller holds existing exclusive_home lock and bound server.
+        A stopped owner cannot be restarted in place; reopen/recover under
+        the same OS lock. Join before letting that lock go.
+        """
+        with self._runtime_lock:
+            require(self._runtime_thread is None and not self.stop.is_set(),"runtime already started")
+            self.q.recover()
+            self._runtime_thread=threading.Thread(target=self.monitor,name="cc-shared-runtime",daemon=False)
+            self._runtime_thread.start()
+        try:
+            yield self
+        finally:
+            self.stop.set()
+            try:
+                self.q.pause(True)
+            finally:
+                self._runtime_thread.join()
+            # Preserve terminal reconciliation state; do not imply recovery.
+            if self._runtime_status.status not in {"RECONCILE_REQUIRED","RESUME_POLICY_ERROR","BUDGET_REQUIRED"}:
+                self._runtime_status=Tick("STOPPED")
+
+    def runtime_status(self):
+        # Metadata only; not a readiness observation or authorization.
+        return self._runtime_status.status
 
     def snapshot(self, *, with_budget=False):
         with self.q.db() as c:
@@ -107,6 +167,12 @@ class Operator:
 
     def action(self, f):
         a = f.get("action", "")
+        # One writer of dispatch effects. A disposable fixture runtime may
+        # not race the manual copy/settlement controls in this panel.
+        if self._fixture_dispatch:
+            require(a not in {"claim","finish","reconcile","budget-manual-start",
+                              "budget-confirm-end","budget-manual-cancel"},
+                    "fixture runtime owns dispatch; stop and reopen manual operator for reconciliation")
         if a == "register":
             self.q.register(f["project"], f["agent"], f["url"], self.fixture)
         elif a == "source":
@@ -190,6 +256,7 @@ class Operator:
                '<div class="header"><h1>AST Command Center · panel ręczny</h1><a href="/">Odśwież</a></div>',
                '<p class="muted">Tylko ręczne dostarczanie. Nie wysyła wiadomości do ChatGPT. Zdarzenia GitHub są sprawdzane co 30 s; odśwież widok przed kolejną wysyłką.</p>',
                '<section><div class="header"><h2>Globalnie: '+("PAUSED" if paused else "RUNNING")+'</h2>'+f("pause",b("Wznów" if paused else "Wstrzymaj",True,disabled=guard["service_limit_latched"]),value="0" if paused else "1")+f("poll",b("Sprawdź GitHub teraz"))+'</div>']
+        out.append('<p class="muted">Runtime: '+esc(self.runtime_status())+' · live admission zamknięte.</p>')
         if message:
             out.append('<p role="status" class="alert">'+esc(message)+'</p>')
         out.append('<p class="muted">Pauza blokuje nowe rezerwacje, nie cofa już skopiowanej wiadomości. Wstrzymaj przed rekoncyliacją.</p></section>')
@@ -362,19 +429,16 @@ def main():
         operator = Operator(args.home)
         # Bind before recovery: an existing panel on this port must not be disrupted.
         with make_server(operator,args.port) as server:
-            operator.q.recover()
-            threading.Thread(target=operator.monitor,daemon=True).start()
-            url = f"http://127.0.0.1:{server.server_port}/"
-            print("AST Command Center — PAUSED — "+url,flush=True)
-            if args.open:
-                import webbrowser
-                webbrowser.open(url)
-            try:
-                server.serve_forever()
-            except KeyboardInterrupt:
-                pass
-            finally:
-                operator.stop.set()
+            with operator.running():
+                url = f"http://127.0.0.1:{server.server_port}/"
+                print("AST Command Center — PAUSED — "+url,flush=True)
+                if args.open:
+                    import webbrowser
+                    webbrowser.open(url)
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    pass
 
 if __name__ == "__main__":
     main()

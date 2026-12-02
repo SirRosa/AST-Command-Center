@@ -271,10 +271,15 @@ class Queue:
         return False
     def finish(self,event,lease,outcome,reason=None,*,_fixture_attempt=None):
         require(outcome in {"SENT","NOT_SENT","UNCERTAIN"},"invalid outcome")
-        require(reason is None or reason in {"URL_MISMATCH","BUSY","EDITOR_NOT_UNIQUE_OR_VISIBLE","EDITOR_NOT_EDITABLE","DRAFT_PRESENT","INSERT_UNAVAILABLE","INSERT_FAILED","STATE_CHANGED","DRAFT_MISMATCH","SEND_NOT_READY","BUSY_TRANSITION","BUSY_TRANSITION_MISSING","TRANSPORT_ERROR","TRANSPORT_RESULT","TAB_NOT_READY","PRE_INJECTION_ERROR","POST_INJECTION_ERROR"},"invalid diagnostic reason")
+        require(reason is None or reason in {"URL_MISMATCH","BUSY","EDITOR_NOT_UNIQUE_OR_VISIBLE","EDITOR_NOT_EDITABLE","DRAFT_PRESENT","INSERT_UNAVAILABLE","INSERT_FAILED","STATE_CHANGED","DRAFT_MISMATCH","SEND_NOT_READY","BUSY_TRANSITION","BUSY_TRANSITION_MISSING","TRANSPORT_ERROR","TRANSPORT_RESULT","TAB_NOT_READY","PRE_INJECTION_ERROR","POST_INJECTION_ERROR","INPUT_ACTION_CONFIRMED"},"invalid diagnostic reason")
+        require(reason!="INPUT_ACTION_CONFIRMED" or outcome=="UNCERTAIN","input action is not delivery receipt")
         with self.db() as c:
             row=c.execute("SELECT * FROM events WHERE id=?",(event,)).fetchone()
             require(row is not None and row["state"]=="DISPATCHING" and secrets.compare_digest(row["lease"],lease),"invalid lease")
+            if reason=="INPUT_ACTION_CONFIRMED":
+                # Atomic with the uncertain outcome; there is no interval
+                # where a confirmed input action is treated as delivery.
+                c.execute("UPDATE settings SET value='1' WHERE key='paused'")
             from generation_ingress import managed
             if managed(c,row["project"]):
                 require(_fixture_attempt is not None,"managed finish requires explicit fixture attempt")

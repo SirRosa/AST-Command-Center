@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 import json
 import math
+import threading
 import time
 from typing import Callable, Protocol
 
@@ -48,7 +49,7 @@ class Delivery:
     target: Target
     generation: str
     outcome: str
-    verified: bool = False  # confirmed receipt or positive proof of no effect
+    verified: bool = False  # proof for the explicit outcome, not a generic ACK
     event_id: str | None = None
     lease: str | None = field(default=None, repr=False)
 
@@ -60,7 +61,9 @@ class Adapter(Protocol):
         """Independently recheck UI readiness/identity at the send boundary.
         Invoke authorize exactly once immediately before any side effect.
         Do not send if false; UNCERTAIN if effect cannot be excluded.
-        Never derive SENT from a click alone.
+        Never derive SENT from a click alone. INPUT_ACTION_CONFIRMED means
+        exact input-action evidence only, never a delivery receipt; it
+        retains the reservation and stops for independent reconciliation.
         """
         ...
 
@@ -159,6 +162,7 @@ class Monitor:
                                              or not callable(fixture_turn_end) or max_age>5):
             raise ValueError("trusted fixture turn-end observer requires guarded fixture monitor")
         self.fixture_turn_end = fixture_turn_end
+        self._tick_lock = threading.Lock()
 
     def _settle_fixture_ends(self):
         # No evidence source is enabled by default. Observation happens
@@ -369,11 +373,23 @@ class Monitor:
             return self._finish(claim, "UNCERTAIN", "TRANSPORT_RESULT")
         if result.outcome == "SENT" and authorized:
             return self._finish(claim, "SENT")
+        if result.outcome == "INPUT_ACTION_CONFIRMED" and authorized:
+            return self._finish(claim, "UNCERTAIN", "INPUT_ACTION_CONFIRMED")
         if result.outcome == "NOT_SENT":
             return self._finish(claim, "NOT_SENT", "STATE_CHANGED" if not authorized else None)
         return self._finish(claim, "UNCERTAIN", "TRANSPORT_RESULT")
 
     def tick(self):
+        # One owner per Monitor, even if an accidental second caller tries
+        # a tick while transport is awaiting an independent result.
+        if not self._tick_lock.acquire(blocking=False):
+            return Tick("RUNTIME_BUSY")
+        try:
+            return self._tick()
+        finally:
+            self._tick_lock.release()
+
+    def _tick(self):
         if not self.fixture or self.adapter is None:
             return Tick("MANUAL_ONLY")
         try:

@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -16,6 +17,7 @@ from unittest.mock import patch
 import command_center as cc
 from agent_monitor import Monitor, QueueResumeHooks, Observation, Delivery, FixtureTurnEnd
 from cc_requests import route_digest
+from operator_panel import Operator, exclusive_home
 from agent_control import DB, CONFIG, POLICY
 import send_message
 import resume_agent
@@ -53,7 +55,7 @@ class FixtureAdapter:
             self.receipts[claim["event_id"]]=(target,observation.generation)
         if self.before_finish is not None:
             self.before_finish(claim)
-        return Delivery(target,observation.generation,outcome,outcome=="SENT",claim["event_id"],claim["lease"])
+        return Delivery(target,observation.generation,outcome,outcome in ("SENT","INPUT_ACTION_CONFIRMED"),claim["event_id"],claim["lease"])
 
     def end(self,agent,event_id,corr):
         target,g=self.receipts[event_id]
@@ -341,3 +343,64 @@ class SelfHostingMonitorTests(unittest.TestCase):
         m=Monitor(other,self.adapter,fixture=True,resume_hooks=QueueResumeHooks(lambda obs: True),
                   fixture_turn_end=self.adapter.ended)
         self.assertEqual(m.tick().status,"BUDGET_REQUIRED")
+
+
+    def test_operator_owns_same_queue_runtime_and_joins_before_restart(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        with exclusive_home(self.home):
+            op=Operator(self.home,fixture=True,fixture_adapter=self.adapter,
+                        fixture_turn_end=self.adapter.ended,fixture_lifecycle_clear=lambda obs:True)
+            self.assertEqual(op.dispatcher.queue.path,self.path)
+            self.assertIs(op.dispatcher.queue,op.q)
+            # Disable Git polling only in this test: immutable input already
+            # traverses the actual scoped send script; no remote poll required.
+            with patch.object(op,"poll_all"):
+                with op.running():
+                    self.assertTrue(op.q.state()["paused"])
+                    self.assertFalse((self.home/"queue.sqlite3").exists())
+                    with self.assertRaises(ValueError):
+                        with op.running():pass
+                    with self.assertRaises(ValueError):
+                        op.action(dict(action="claim",event="initial",ready="yes"))
+                    op.q.pause(False)
+                    deadline=time.monotonic()+5
+                    while time.monotonic()<deadline and op.q.state()["events"][0]["state"]!="DELIVERED":
+                        time.sleep(.02)
+                    self.assertEqual(op.q.state()["events"][0]["state"],"DELIVERED")
+                    self.assertEqual(op.q.turn_budget_status()["active"],1)
+                self.assertFalse(op._runtime_thread.is_alive())
+                self.assertTrue(op.q.state()["paused"])
+                self.assertEqual(op.runtime_status(),"STOPPED")
+        with exclusive_home(self.home):
+            reopened=Operator(self.home)
+            with patch.object(reopened,"poll_all"):
+                with reopened.running():
+                    self.assertEqual(reopened.dispatcher.tick().status,"MANUAL_ONLY")
+                    self.assertTrue(reopened.q.state()["paused"])
+                    self.assertEqual(reopened.q.turn_budget_status()["active"],1)
+        self.assertEqual(self.adapter.deliveries,["initial"])
+
+    def test_input_action_is_not_receipt_and_blocks_new_claim(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        self.adapter.next_outcome="INPUT_ACTION_CONFIRMED"
+        self.assertEqual(self.monitor.tick().status,"RECONCILE_REQUIRED")
+        self.assertTrue(self.q.state()["paused"])
+        e=self.q.state()["events"][0]
+        self.assertEqual((e["state"],e["detail"]),("UNCERTAIN","INPUT_ACTION_CONFIRMED"))
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        ref=self.event("cp-action","A5","CC-3","cp",kind="CHECKPOINT_READY",release="turn0")
+        self.assertEqual(self.submit(ref,resume=True)["resume_state"],"AWAITING_RECEIPT")
+        self.assertEqual(self.monitor.tick().status,"PAUSED")
+        self.assertEqual(self.adapter.deliveries,["initial"])
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+
+    def test_monitor_tick_is_single_owner_and_default_injection_denied(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        self.adapter.before_finish=lambda claim:self.assertEqual(self.monitor.tick().status,"RUNTIME_BUSY")
+        self.delivered("initial")
+        self.assertEqual(self.adapter.deliveries,["initial"])
+        with self.assertRaises(ValueError):
+            Operator(self.home,fixture_adapter=self.adapter,
+                     fixture_turn_end=self.adapter.ended,fixture_lifecycle_clear=lambda obs:True)
+        with self.assertRaises(ValueError):
+            Operator(self.home,fixture=True,fixture_adapter=self.adapter)
