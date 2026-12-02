@@ -453,7 +453,7 @@ def authorize_resume(q,claim,observation,*,lifecycle_clear=False,max_age=5.0):
         if intent is None:
             return False
         a=c.execute("SELECT url FROM agents WHERE project=? AND id=?",(event["project"],event["recipient"])).fetchone()
-        if a is None or claim.get("url")!=a["url"] or claim.get("prompt")!=prompt(json.loads(event["body"])):
+        if a is None or claim.get("url")!=a["url"] or claim.get("prompt")!=q.render_prompt(json.loads(event["body"])):
             return False
         if not check_resume(c,event,intent,observation,lifecycle_clear,max_age,claimed=True):
             return False

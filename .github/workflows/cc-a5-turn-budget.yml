@@ -10,6 +10,8 @@ on:
       - 'chat_lifecycle.py'
       - 'generation_ingress.py'
       - 'test_turn_budget.py'
+      - 'test_c2_self_hosting_renderer.py'
+      - 'transports/cc_a2.py'
       - 'test_handoff_budget.py'
       - 'operator_panel.py'
       - 'test_operator_panel.py'
@@ -31,6 +33,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Global role, capacity, recovery and service-limit acceptance (fixture)
         run: python -B -m unittest -v test_turn_budget test_handoff_budget
+      - name: C2 canonical renderer integration on shared candidate
+        run: python -B -m unittest -v test_c2_self_hosting_renderer
       - name: Existing panel and budget actions on the same isolated Queue
         run: python -B -m unittest -v test_operator_panel
       - name: Existing fixture lifecycle regression on changed reservation boundary

@@ -240,6 +240,6 @@ def authorize_claim(queue, job, target: Target) -> bool:
                         agent["correlation"] == event["correlation_id"] and
                         agent["url"] == target.url == job["url"] and
                         job["project"] == target.project and
-                        job["prompt"] == prompt(event) and not queue.released_after_claim(db, row))
+                        job["prompt"] == queue.render_prompt(event) and not queue.released_after_claim(db, row))
     except Exception:
         return False
