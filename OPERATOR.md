@@ -117,3 +117,15 @@ unieważnia zamiar. W trybie tym niepewna wysyłka zatrzymuje dyspozytor.
 Nie ma włączonego źródła rzeczywistych obserwacji ani live runtime:
 adapter i niezależne potwierdzenie w testach są syntetyczne. Nie
 uznawać tej implementacji za odbiór rzeczywistego SELF_HOSTING.
+
+
+Dla dokładnie przypiętej rezerwacji guarded fixture żądanie checkpointu,
+które nadejdzie przed rozliczeniem odbioru, zapisuje się atomowo jako
+`AWAITING_RECEIPT` (w tej samej kolejce i tabeli żądań). Jest to przyjęcie
+metadanych, nie odbiór ani zezwolenie na wysyłkę. Dopiero rzeczywiste
+rozliczenie poprzedniego zdarzenia jako DELIVERED, poprawny release
+oraz osobne potwierdzenie końca tury i gotowości umożliwiają promocję.
+Niepewne wysłanie pozostaje w pauzie; restart, upływ czasu i sam
+checkpoint nie rozliczają go. Anulowanie/handoff/zmiana generacji
+unieważniają oczekujący zamiar. Starsze lub live trasy bez takiego
+powiązania nadal odrzucają niepotwierdzoną turę.

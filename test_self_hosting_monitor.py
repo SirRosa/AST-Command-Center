@@ -35,6 +35,7 @@ class FixtureAdapter:
         self.deliveries=[]
         self.end_mode="exact"
         self.next_outcome="SENT"
+        self.before_finish=None
 
     def observe(self,target):
         ready=self.ready[target.agent]
@@ -50,6 +51,8 @@ class FixtureAdapter:
         outcome=self.next_outcome
         if outcome=="SENT":
             self.receipts[claim["event_id"]]=(target,observation.generation)
+        if self.before_finish is not None:
+            self.before_finish(claim)
         return Delivery(target,observation.generation,outcome,outcome=="SENT",claim["event_id"],claim["lease"])
 
     def end(self,agent,event_id,corr):
@@ -272,10 +275,50 @@ class SelfHostingMonitorTests(unittest.TestCase):
         self.assertEqual(self.monitor.tick().status,"RECONCILE_REQUIRED")
         self.assertTrue(self.q.state()["paused"])
         ref=self.event("cp","A5","CC-3","cp1",kind="CHECKPOINT_READY",release="turn0")
-        self.assertEqual(self.submit(ref,resume=True)["reason"],"TURN_NOT_CONFIRMED")
+        accepted=self.submit(ref,resume=True)
+        self.assertEqual((accepted["result"],accepted["resume_state"]),("ACCEPTED","AWAITING_RECEIPT"))
+        self.q=cc.Queue(self.path,reference_format="plain")
+        self.q.recover()
+        self.monitor=self.new_monitor()
         self.assertEqual(self.monitor.tick().status,"PAUSED")
+        self.assertEqual(self.submit(ref,resume=True)["resume_state"],"AWAITING_RECEIPT")
         self.assertEqual(self.adapter.deliveries,["initial"])
         self.assertEqual(self.q.turn_budget_status()["active"],1)
+        # Reopening the queue or manually unpausing cannot turn a checkpoint
+        # into receipt evidence. The monitor pauses again and never sends.
+        self.q.pause(False)
+        self.assertEqual(self.monitor.tick().status,"RECONCILE_REQUIRED")
+        self.assertEqual(self.adapter.deliveries,["initial"])
+        with self.q.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM events WHERE local_resume=1").fetchone()[0],0)
+
+    def test_checkpoint_arrives_before_delivery_settlement(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        self.adapter.ready["CC-3"]=False
+        def early(claim):
+            ref=self.event("early-cp","A5","CC-3","cp-early",kind="CHECKPOINT_READY",release="turn0")
+            result=self.submit(ref,resume=True)
+            self.assertEqual((result["result"],result["resume_state"]),("ACCEPTED","AWAITING_RECEIPT"))
+            self.assertEqual(self.q.turn_budget_status()["active"],1)
+            self.assertIsNone(self.q.claim(True,available={W}))
+        self.adapter.before_finish=early
+        self.delivered("initial")
+        self.adapter.before_finish=None
+        self.assertEqual(self.monitor.tick().status,"WAITING")
+        self.adapter.end("A5","initial","turn0")
+        self.assertTrue(self.delivered().startswith(cc.LOCAL_RESUME_PREFIX))
+        self.assertEqual(len(self.adapter.deliveries),2)
+
+    def test_awaiting_receipt_cancel_is_durable_and_not_promoted(self):
+        self.ingest("initial","CC-3","A5","turn0")
+        self.adapter.next_outcome="UNCERTAIN"
+        self.assertEqual(self.monitor.tick().status,"RECONCILE_REQUIRED")
+        ref=self.event("cp-cancel","A5","CC-3","cp1",kind="CHECKPOINT_READY",release="turn0")
+        self.assertEqual(self.submit(ref,resume=True)["resume_state"],"AWAITING_RECEIPT")
+        from cc_requests import inspect_resume
+        self.assertEqual(inspect_resume(self.q,P,"A5","turn0",cancel="CANCELLED")["resume_state"],"INVALIDATED")
+        self.assertEqual(self.submit(ref,resume=True)["resume_state"],"INVALIDATED")
+        self.assertTrue(self.q.state()["paused"])
 
     def test_service_latch_blocks_observation_dispatch_and_release(self):
         self.start_worker()

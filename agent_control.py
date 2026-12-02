@@ -36,7 +36,7 @@ EVENT_STATES = {"QUEUED", "DISPATCHING", "DELIVERED", "UNCERTAIN", "BLOCKED",
                 "RECORDED", "CANCELLED"}
 AGENT_STATES = {"IDLE", "WORKING", "DISPATCHING", "UNCERTAIN", "BLOCKED",
                 "CREATING", "CHECKPOINT", "WAITING", "COMPLETED", "INTERRUPTED"}
-RESUME_STATES = EVENT_STATES | {"PENDING_APPROVAL", "PROMOTED", "INVALIDATED",
+RESUME_STATES = EVENT_STATES | {"AWAITING_RECEIPT", "PENDING_APPROVAL", "PROMOTED", "INVALIDATED",
                                "NOT_REGISTERED"}
 RESUME_REASONS = set(CANCEL_REASONS) | {
     "EXPIRED", "ROUTING_CHANGED", "AGENT_NOT_IDLE", "AGENT_NOT_DISPATCHING",
@@ -141,13 +141,14 @@ class ScopedQueue(Queue):
             self.validate_scope(c)
             yield c
 
-    def ingest(self, event, repo):
+    def _ingest_transaction(self,c,event,repo,*,proof=None):
         g = self.grant
         require(self.action in ("send", "reserve") and event["project_id"] == g["project"]
                 and event["sender"] == g["agent"] and event["recipient"] in g["recipients"]
                 and event["type"] in g["event_types"], "event outside grant")
-        # No local event/READY/SENT route. Core still validates and deduplicates.
-        return super().ingest(event, repo)
+        # Enforce the same actor scope inside the existing transaction, also
+        # when checkpoint admission and resume intent must commit together.
+        return super()._ingest_transaction(c,event,repo,proof=proof)
 
     def submit_pinned(self,sources,**reference):
         """Only authenticated send can supply the central gate's proof."""

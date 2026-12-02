@@ -90,14 +90,17 @@ def resume_row(c, project, agent, release_id):
                      (project, agent, release_id)).fetchone()
 
 
-def conflict(c, project, agent, checkpoint, checkpoint_seq, route, now, expires, *, own_event=None, dispatch_corr=None):
+def conflict(c, project, agent, checkpoint, checkpoint_seq, route, now, expires, *, own_event=None, dispatch_corr=None, awaiting_corr=None):
     if now >= expires:
         return "EXPIRED"
     a = c.execute("SELECT state,url,correlation FROM agents WHERE project=? AND id=?", (project, agent)).fetchone()
     if a is None or route_digest(a["url"]) != route:
         return "ROUTING_CHANGED"
     # Release is not evidence of UI readiness. IDLE is only a necessary condition.
-    if dispatch_corr is None:
+    if awaiting_corr is not None:
+        if a["state"] not in ("DISPATCHING","UNCERTAIN") or a["correlation"]!=awaiting_corr:
+            return "TURN_NOT_CONFIRMED"
+    elif dispatch_corr is None:
         if a["state"] != "IDLE" or a["correlation"] is not None:
             return "AGENT_NOT_IDLE"
     elif a["state"] != "DISPATCHING" or a["correlation"] != dispatch_corr:
@@ -118,6 +121,32 @@ def conflict(c, project, agent, checkpoint, checkpoint_seq, route, now, expires,
 
 
 def refresh(c, row, now):
+    if row["state"]=="AWAITING_RECEIPT":
+        from turn_budget import awaiting_fixture_receipt
+        details=checkpoint_turn(c,row)
+        if details is None:
+            invalidate(c,row,"CHECKPOINT_UNVERIFIED")
+        else:
+            e,prior,body=details
+            waiting=awaiting_fixture_receipt(c,prior,body)
+            if prior["state"]=="DELIVERED":
+                # Normal promotion still requires independent inactivity,
+                # generation, current route and every existing guard.
+                reason=conflict(c,row["project"],row["agent"],row["checkpoint"],
+                                row["checkpoint_seq"],row["route_digest"],now,row["expires"])
+                if reason:
+                    invalidate(c,row,reason)
+                else:
+                    c.execute("UPDATE cc_resume_intents SET state='PENDING_APPROVAL' WHERE project=? AND agent=? AND release_id=?",
+                              (row["project"],row["agent"],row["release_id"]))
+            elif waiting:
+                reason=conflict(c,row["project"],row["agent"],row["checkpoint"],
+                                row["checkpoint_seq"],row["route_digest"],now,row["expires"],
+                                own_event=prior["id"],awaiting_corr=row["release_id"])
+                if reason:invalidate(c,row,reason)
+            else:
+                invalidate(c,row,"TURN_NOT_CONFIRMED")
+        row=resume_row(c,row["project"],row["agent"],row["release_id"])
     if row["state"] in ("PENDING_APPROVAL", "PROMOTED", "INVALIDATED"):
         event = local_event(c,row["promoted_event"])
         if event is not None and event["state"] in ("DELIVERED","UNCERTAIN","CANCELLED"):
@@ -144,81 +173,61 @@ def reserve_resume(q, sources, *, now=None, **reference):
             "resume requires a releasing checkpoint without user intervention")
     release = e["release_correlation_id"]
     project, agent = e["project_id"], e["sender"]
-    # Before ingesting a releasing checkpoint, verify the previously acknowledged
-    # turn and task. In particular, a mismatched task must not unlock an agent.
-    # The existing polling contract remains unchanged; do not undo a checkpoint
-    # which polling already admitted. Recheck under the reservation transaction.
-    with q.db() as c:
-        from generation_ingress import deny_managed
-        deny_managed(c,project)
-        candidates = [
-            row for row in c.execute("SELECT body,state FROM events WHERE project=? AND recipient=?",
-                                     (project, agent))
-            if json.loads(row["body"])["correlation_id"] == release
-        ]
-        if len(candidates) != 1 or candidates[0]["state"] != "DELIVERED":
-            return dict(result="REJECTED", checkpoint_event_id=e["event_id"],
-                        resume_state="NOT_REGISTERED", reason="TURN_NOT_CONFIRMED")
-        if json.loads(candidates[0]["body"])["task_id"] != e["task_id"]:
-            return dict(result="REJECTED", checkpoint_event_id=e["event_id"],
-                        resume_state="NOT_REGISTERED", reason="TASK_MISMATCH")
-    # The checkpoint is a normal message to its recipient. Poll and CLI converge.
-    # A later resume conflict does not undo this independently valid notification.
-    q.ingest(e, reference["repository"])
     now = time.time() if now is None else now
+    # The exact verified checkpoint and its one-shot intent share the existing
+    # Queue transaction. ScopedQueue enforces its grant on this ingress seam.
     with q.db() as c:
         from generation_ingress import deny_managed
+        from turn_budget import awaiting_fixture_receipt
         deny_managed(c,project)
         init_resume_metadata(c)
-        previous = resume_row(c, project, agent, release)
+        candidates=[]
+        for row in c.execute("SELECT * FROM events WHERE project=? AND recipient=?",(project,agent)):
+            body=json.loads(row["body"])
+            if body["correlation_id"]==release:
+                candidates.append((row,body))
+        if len(candidates)!=1:
+            return dict(result="REJECTED",checkpoint_event_id=e["event_id"],
+                        resume_state="NOT_REGISTERED",reason="TURN_NOT_CONFIRMED")
+        prior,body=candidates[0]
+        waiting=awaiting_fixture_receipt(c,prior,body)
+        if prior["state"]!="DELIVERED" and not waiting:
+            return dict(result="REJECTED",checkpoint_event_id=e["event_id"],
+                        resume_state="NOT_REGISTERED",reason="TURN_NOT_CONFIRMED")
+        if body["task_id"]!=e["task_id"]:
+            return dict(result="REJECTED",checkpoint_event_id=e["event_id"],
+                        resume_state="NOT_REGISTERED",reason="TASK_MISMATCH")
+        q._ingest_transaction(c,e,reference["repository"])
+        previous=resume_row(c,project,agent,release)
         if previous:
-            previous = refresh(c, previous, now)
-            if previous["checkpoint"] == e["event_id"]:
-                return resume_result(previous, "DUPLICATE")
-            return resume_result(previous, "REJECTED")
-        checkpoint = c.execute("SELECT seq FROM events WHERE id=?", (e["event_id"],)).fetchone()
-        a = c.execute("SELECT state,url FROM agents WHERE project=? AND id=?", (project, agent)).fetchone()
-        # Exactly one acknowledged earlier turn with the requested correlation.
-        matching = []
-        for row in c.execute("SELECT * FROM events WHERE project=? AND recipient=? AND seq<? ORDER BY seq",
-                             (project, agent, checkpoint["seq"])):
-            prior = json.loads(row["body"])
-            if prior["correlation_id"] == release:
-                matching.append((row, prior))
-        reason = None
-        if len(matching) != 1 or matching[0][0]["state"] != "DELIVERED":
-            # A transport still in flight is NOT a reason to synthesize a turn.
-            # Do not create a tombstone: a later explicit retry may find its ACK.
-            return dict(result="REJECTED", checkpoint_event_id=e["event_id"],
-                        resume_state="NOT_REGISTERED", reason="TURN_NOT_CONFIRMED")
-        prior, body = matching[0]
-        if body["task_id"] != e["task_id"]:
-            reason = "TASK_MISMATCH"
-        # Reject any competing release or newer activity since the acknowledged turn.
-        watermark = prior["claim_seq"]
-        if watermark is None or watermark >= checkpoint["seq"]:
-            reason = "TURN_ORDER_UNKNOWN"
+            previous=refresh(c,previous,now)
+            if previous["checkpoint"]==e["event_id"]:
+                return resume_result(previous,"DUPLICATE")
+            return resume_result(previous,"REJECTED")
+        checkpoint=c.execute("SELECT seq FROM events WHERE id=?",(e["event_id"],)).fetchone()
+        a=c.execute("SELECT state,url FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
+        reason=None
+        watermark=prior["claim_seq"]
+        if watermark is None or watermark>=checkpoint["seq"]:
+            reason="TURN_ORDER_UNKNOWN"
         if reason is None:
             for row in c.execute("SELECT id,body,state,seq FROM events WHERE project=? AND seq>? AND seq<?",
-                                 (project, watermark, checkpoint["seq"])):
-                other = json.loads(row["body"])
-                if other["sender"] == agent and (
-                    other.get("release_turn") or other["type"] == "BLOCKED" or other["requires_user"]
-                ):
-                    reason = "COMPETING_RELEASE"
+                                 (project,watermark,checkpoint["seq"])):
+                other=json.loads(row["body"])
+                if other["sender"]==agent and (other.get("release_turn") or other["type"]=="BLOCKED" or other["requires_user"]):
+                    reason="COMPETING_RELEASE"
                     break
-                if other["recipient"] == agent:
-                    reason = "NEWER_ACTIVITY"
+                if other["recipient"]==agent:
+                    reason="NEWER_ACTIVITY"
                     break
-        route = route_digest(a["url"]) if a else ""
+        route=route_digest(a["url"]) if a else ""
         if reason is None:
-            reason = conflict(c, project, agent, e["event_id"], checkpoint["seq"], route, now, now+TTL_SECONDS)
-        state = "INVALIDATED" if reason else "PENDING_APPROVAL"
+            reason=conflict(c,project,agent,e["event_id"],checkpoint["seq"],route,now,now+TTL_SECONDS,
+                            own_event=prior["id"] if waiting else None,awaiting_corr=release if waiting else None)
+        state="INVALIDATED" if reason else "AWAITING_RECEIPT" if waiting else "PENDING_APPROVAL"
         c.execute("INSERT INTO cc_resume_intents(project,agent,release_id,checkpoint,checkpoint_seq,route_digest,created,expires,state,reason) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                  (project, agent, release, e["event_id"], checkpoint["seq"], route, now,
-                   now+TTL_SECONDS, state, reason))
-        return resume_result(resume_row(c, project, agent, release), "REJECTED" if reason else "ACCEPTED")
-
+                  (project,agent,release,e["event_id"],checkpoint["seq"],route,now,now+TTL_SECONDS,state,reason))
+        return resume_result(resume_row(c,project,agent,release),"REJECTED" if reason else "ACCEPTED")
 
 def inspect_resume(q, project, agent, release, *, cancel=None, now=None):
     for value in (project, agent, release):
@@ -239,7 +248,7 @@ def inspect_resume(q, project, agent, release, *, cancel=None, now=None):
                           (project, agent, release, now, now, "INVALIDATED", cancel))
             else:
                 row=refresh(c,row,now)
-                if row["state"] in ("PENDING_APPROVAL","PROMOTED"):
+                if row["state"] in ("AWAITING_RECEIPT","PENDING_APPROVAL","PROMOTED"):
                     invalidate(c,row,cancel)
             return resume_result(resume_row(c, project, agent, release), "ACCEPTED")
         require(row is not None, "unknown resume")
@@ -297,7 +306,7 @@ def ready(observation, project, agent, url, lifecycle_clear, max_age, generation
         return False
 
 
-def checkpoint_body(c, intent):
+def checkpoint_turn(c, intent):
     row=c.execute("SELECT * FROM events WHERE id=? AND local_resume=0",(intent["checkpoint"],)).fetchone()
     if row is None or row["seq"]!=intent["checkpoint_seq"] or row["state"] in ("BLOCKED","UNCERTAIN","CANCELLED"):
         return None
@@ -312,10 +321,15 @@ def checkpoint_body(c, intent):
         b=json.loads(p["body"])
         if b["correlation_id"]==intent["release_id"]:
             prior.append((p,b))
-    if (len(prior)!=1 or prior[0][0]["state"]!="DELIVERED" or prior[0][1]["task_id"]!=e["task_id"]
+    if (len(prior)!=1 or prior[0][1]["task_id"]!=e["task_id"]
             or prior[0][0]["claim_seq"] is None or prior[0][0]["claim_seq"]>=row["seq"]):
         return None
-    return e
+    return e,prior[0][0],prior[0][1]
+
+
+def checkpoint_body(c, intent):
+    details=checkpoint_turn(c,intent)
+    return details[0] if details is not None and details[1]["state"]=="DELIVERED" else None
 
 
 def resume_targets(q):
@@ -328,7 +342,7 @@ def resume_targets(q):
             return []
         return [dict(row) for row in c.execute("""SELECT DISTINCT a.project,a.id AS agent,a.url
                     FROM agents a JOIN cc_resume_intents i ON a.project=i.project AND a.id=i.agent
-                    WHERE i.state IN ('PENDING_APPROVAL','PROMOTED') AND i.expires>?
+                    WHERE i.state IN ('AWAITING_RECEIPT','PENDING_APPROVAL','PROMOTED') AND i.expires>?
                     AND a.state='IDLE' AND a.correlation IS NULL
                     AND a.url LIKE 'http://127.0.0.1:%/fixture/%'
                     AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=a.project)
@@ -357,7 +371,7 @@ def promote_resume(q, observation, *, lifecycle_clear=False, max_age=5.0):
         if a is None or a["url"]!=url or a["state"]!="IDLE":
             return None
         # A second pending intent for one agent is an ambiguity, never two jobs.
-        rows=c.execute("SELECT * FROM cc_resume_intents WHERE project=? AND agent=? AND state IN ('PENDING_APPROVAL','PROMOTED')",
+        rows=c.execute("SELECT * FROM cc_resume_intents WHERE project=? AND agent=? AND state IN ('AWAITING_RECEIPT','PENDING_APPROVAL','PROMOTED')",
                        (project,agent)).fetchall()
         live=[r for r in (refresh(c,r,time.time()) for r in rows) if r["state"] in ("PENDING_APPROVAL","PROMOTED")]
         if len(live)!=1:

@@ -280,7 +280,7 @@ def invalidate_resumes(c,project,agent):
     """
     init_resume_metadata(c)
     for intent in c.execute("SELECT * FROM cc_resume_intents WHERE project=? AND agent=?",(project,agent)).fetchall():
-        if intent["state"] in ("PENDING_APPROVAL","PROMOTED"):
+        if intent["state"] in ("AWAITING_RECEIPT","PENDING_APPROVAL","PROMOTED"):
             if intent["promoted_event"] is not None:
                 ev=c.execute("SELECT * FROM events WHERE id=? AND local_resume=1",(intent["promoted_event"],)).fetchone()
                 cc.require(ev is not None and ev["project"]==project and ev["recipient"]==agent

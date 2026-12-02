@@ -321,6 +321,24 @@ def confirm_fixture_end(c, expected, evidence, *, max_age=5.0):
     return True
 
 
+def awaiting_fixture_receipt(c, prior, body):
+    """Allow retention of a verified checkpoint ONLY for an exact in-flight
+    reservation already bound by the guarded fixture monitor. No receipt is
+    inferred, no capacity freed, and no new live route admitted.
+    """
+    if not cap(c) or prior["state"] not in ("DISPATCHING","UNCERTAIN"):
+        return False
+    r=active(c,prior["project"],prior["recipient"])
+    a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",
+                (prior["project"],prior["recipient"])).fetchone()
+    return bool(r is not None and a is not None and r["handoff_request"] is None
+        and r["event_id"]==prior["id"] and r["claim_seq"]==prior["claim_seq"]
+        and r["correlation"]==body["correlation_id"] and r["task"]==body["task_id"]
+        and a["state"]==prior["state"] and a["correlation"]==r["correlation"]
+        and r["fixture_generation"] is not None and FIXTURE_ROUTE.fullmatch(a["url"])
+        and r["fixture_route_digest"]==hashlib.sha256(a["url"].encode("utf-8")).hexdigest())
+
+
 def resume_generation_matches(c, intent, observation):
     """Do not promote a checkpoint from an observed old generation to a
     replacement document. Legacy/manual reservations have no fixture binding

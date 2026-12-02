@@ -95,7 +95,7 @@ def fixture_boundary(c,project):
             AND state IN ('PREPARED','STAGED','UNCERTAIN')""",(project,)).fetchone(),"unsettled handoff")
     if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cc_resume_intents'").fetchone():
         cc.require(not c.execute("""SELECT 1 FROM cc_resume_intents WHERE project=?
-            AND state IN ('PENDING_APPROVAL','PROMOTED','UNCERTAIN')""",(project,)).fetchone(),"unsettled resume")
+            AND state IN ('AWAITING_RECEIPT','PENDING_APPROVAL','PROMOTED','UNCERTAIN')""",(project,)).fetchone(),"unsettled resume")
 
 
 def enable_fixture(q,source,*,operator_confirmed=False):
