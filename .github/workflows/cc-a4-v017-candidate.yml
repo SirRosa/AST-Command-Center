@@ -1,0 +1,29 @@
+name: CC-A4 V017 release candidate
+on:
+  push:
+    branches: [work/cc-a3-transport-poc]
+    paths:
+      - 'transports/mv3_passive/build_v017_candidate.py'
+      - '.github/workflows/cc-a4-v017-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build exact candidate payload (no installation)
+        run: |
+          echo "TESTED_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -B transports/mv3_passive/build_v017_candidate.py dist/CC-V017-candidate.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CC-V017-candidate
+          path: dist/CC-V017-candidate.zip
+          retention-days: 30
+          if-no-files-found: error
