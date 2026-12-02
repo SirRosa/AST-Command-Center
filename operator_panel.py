@@ -151,7 +151,10 @@ class Operator:
         finally:
             self.stop.set()
             try:
-                self.q.pause(True)
+                # Any HTTP mutation already admitted completes first;
+                # no later action can unpause during shutdown.
+                with self._runtime_lock:
+                    self.q.pause(True)
             finally:
                 self._runtime_thread.join()
             # Preserve terminal reconciliation state; do not imply recovery.
@@ -177,6 +180,11 @@ class Operator:
         return paused, agents, events, projects, locks, history
 
     def action(self, f):
+        with self._runtime_lock:
+            require(not self.stop.is_set(),"runtime stopping")
+            return self._action(f)
+
+    def _action(self, f):
         a = f.get("action", "")
         # One writer of dispatch effects. A disposable fixture runtime may
         # not race the manual copy/settlement controls in this panel.
@@ -294,19 +302,24 @@ class Operator:
                     logical=next((x for x in agents if x["project"]==p and x["id"]==a),{})
                     if r["handoff_request"] is not None:
                         done='<span class="muted">Handoff '+esc(r["handoff_request"])+' — rozliczenie wyłącznie w lifecycle.</span>'
+                    elif self._fixture_dispatch:
+                        done='<span class="muted">Rozliczenie przez właściciela runtime.</span>'
                     else:
                         done=f("budget-confirm-end",check("Niezależnie potwierdzam koniec generowania")+b("Rozlicz koniec tury",disabled=logical.get("state")!="IDLE"),**fields)
                         if r["event_id"] is None:
                             done+=f("budget-manual-cancel",check("Potwierdzam brak skutku ręcznego startu")+b("Anuluj niewykorzystaną rezerwację",disabled=not paused),**fields)
                     out.append('<tr><td>'+esc(p+"/"+a+" · "+r["role"])+'</td><td>'+esc(r["task"]+" / "+r["correlation"])+'</td><td>'+done+'</td></tr>')
                 out.append('</table>')
-            out.append(f("budget-manual-start",field("project","Projekt")+field("agent","Agent")+field("task","Zadanie")+field("correlation","Nowa korelacja")+check("Rezerwuję przed ręcznym uruchomieniem")+b("Zarezerwuj turę",disabled=paused or not guard["consistent"])))
+            if not self._fixture_dispatch:
+                out.append(f("budget-manual-start",field("project","Projekt")+field("agent","Agent")+field("task","Zadanie")+field("correlation","Nowa korelacja")+check("Rezerwuję przed ręcznym uruchomieniem")+b("Zarezerwuj turę",disabled=paused or not guard["consistent"])))
         else:
             out.append('<p class="alert">Strażnik wyłączony — tryb ręczny, nie gotowość autonomiczna.</p>')
         out.append('<details><summary>Konfiguracja budżetu (w pauzie)</summary>'+
             f("budget-role",field("project","Projekt")+field("agent","Agent")+role_options+b("Przypisz rolę",disabled=not paused))+
             f("budget-enable",field("maximum","Maks. tur (1–6)",str(guard["cap"] or 6))+check("Wszystkie tury CC rozliczone")+b("Ustaw budżet",disabled=not paused or bool(reservations)))+'</details></section>')
-        if current:
+        if current and self._fixture_dispatch:
+            out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>Własność wspólnego runtime fixture. Brak ręcznego przekazywania lub rozliczenia.</p></section>')
+        elif current:
             out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>'+esc(current["project"]+" / "+current["recipient"])+' · '+self.chat(current["url"])+'</p><p>Sprawdź, czy rozmowa nadal jest gotowa. Skopiuj wiadomość, wklej i wyślij samodzielnie. Nie wysyłaj ponownie, jeśli wynik jest niepewny. W razie pauzy nie wysyłaj nowej wiadomości.</p><textarea id="message" readonly>'+esc(self.q.render_prompt(json.loads(current["body"])))+'</textarea><button type="button" id="copy">Kopiuj wiadomość</button>'+f("finish",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Sprawdziłem rzeczywisty wynik</label>'+''.join(b(t,primary=(v=="SENT"),name="outcome",value=v) for v,t in [("SENT","Wysłano"),("NOT_SENT","Na pewno nie wysłano"),("UNCERTAIN","Niepewne")]),event=current["id"],lease=current["lease"])+'</section>')
         out.append('<section><h2>2. Kolejka i rekoncyliacja</h2><div class="scroll"><table><thead><tr><th>Zdarzenie / typ</th><th>Odbiorca</th><th>Stan</th><th>Operacja</th></tr></thead><tbody>')
         active = [e for e in reversed(events) if e["state"] not in ("DELIVERED","RECORDED")]
@@ -314,7 +327,9 @@ class Operator:
         for e in visible:
             body = json.loads(e["body"])
             op = ""
-            if e["state"] == "QUEUED":
+            if self._fixture_dispatch and e["state"] in ("QUEUED","DISPATCHING","UNCERTAIN"):
+                op = '<span class="muted">Własność runtime fixture; brak ręcznej wysyłki.</span>'
+            elif e["state"] == "QUEUED":
                 disabled = paused or current is not None or e["project"] in projects or e["agent_state"] != "IDLE" or e["retry_after"] > time.time()
                 if guard["enabled"]:
                     key=(e["project"],e["recipient"])

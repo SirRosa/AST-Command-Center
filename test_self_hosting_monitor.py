@@ -475,8 +475,14 @@ class SelfHostingMonitorTests(unittest.TestCase):
             entered=threading.Event()
             refused=threading.Event()
             def stop_before_effect(claim,obs,authorize):
+                page=op.render()
+                self.assertNotIn('id="message"',page)
+                self.assertNotIn('id="copy"',page)
+                self.assertNotIn(claim["lease"],page)
                 entered.set()
                 op.stop.set()
+                with self.assertRaises(ValueError):
+                    op.action(dict(action="pause",value="0"))
                 if not authorize():
                     refused.set()
                     return Delivery(obs.target,obs.generation,"NOT_SENT",True,claim["event_id"],claim["lease"])

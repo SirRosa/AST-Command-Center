@@ -65,3 +65,5 @@ jobs:
           if ($actual -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
       - name: Changed Queue and authorization surfaces (Windows paths, no live or browser)
         run: python -B -m unittest -v test_command_center test_turn_cycle test_recovery test_resources test_agent_monitor test_cc_requests test_generation_turns test_turn_surface_integration test_cc_mv3_bridge
+      - name: New operator runtime ownership, stop and adapter composition on Windows
+        run: python -B -m unittest -v test_self_hosting_monitor.SelfHostingMonitorTests.test_operator_owns_same_queue_runtime_and_joins_before_restart test_self_hosting_monitor.SelfHostingMonitorTests.test_operator_composes_c2_adapter_on_same_queue_and_resumes test_self_hosting_monitor.SelfHostingMonitorTests.test_operator_stop_fences_pending_authorization_and_releases_only_no_effect
