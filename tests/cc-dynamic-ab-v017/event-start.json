@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "project_id": "CC-DYNAMIC-AB-V017",
+  "task_id": "AB",
+  "event_id": "v017-start",
+  "correlation_id": "v017-start-turn",
+  "sender": "CONTROL",
+  "recipient": "A",
+  "type": "TASK_ASSIGNED",
+  "created_at": "2026-12-02T01:49:00Z",
+  "document": {
+    "repository": "SirRosa/AST-Command-Center",
+    "commit": "6e33fcc143ddbe8b316a9707c697a8dd422646de",
+    "path": "tests/cc-dynamic-ab-v017/contract.md"
+  },
+  "release_turn": false,
+  "release_correlation_id": null,
+  "requires_user": false
+}
