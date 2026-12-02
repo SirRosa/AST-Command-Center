@@ -1,0 +1,34 @@
+name: CC-A5 global turn budget
+on:
+  push:
+    branches: [work/cc-a3-transport-poc]
+    paths:
+      - 'turn_budget.py'
+      - 'command_center.py'
+      - 'agent_monitor.py'
+      - 'cc_requests.py'
+      - 'chat_lifecycle.py'
+      - 'generation_ingress.py'
+      - 'test_turn_budget.py'
+      - '.github/workflows/cc-a5-turn-budget.yml'
+permissions:
+  contents: read
+jobs:
+  budget:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify tested SHA
+        run: |
+          echo "TESTED_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Global role, capacity, recovery and service-limit acceptance (fixture)
+        run: python -B -m unittest -v test_turn_budget
+      - name: Changed Queue and authorization surfaces (no live or browser)
+        run: python -B -m unittest -v test_command_center test_turn_cycle test_recovery test_resources test_agent_monitor test_cc_requests test_generation_turns test_turn_surface_integration test_cc_mv3_bridge
+      - name: Existing finite V017 controller on changed Queue with budget disabled
+        run: python -B -m unittest -v transports.mv3_passive.test_temporary_controller_integration
