@@ -1,0 +1,28 @@
+name: CC-C2 shared transport integration
+on:
+  push:
+    branches: [work/cc-c2-mv3-integration]
+    paths: [cc_shared_transport.py, test_cc_shared_transport.py, .github/workflows/cc-c2-shared-transport.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: f595b7e3592d1a8490a0037af8652aaf1548e256
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test shared adapter on exact A5 candidate
+        shell: bash
+        run: |
+          cd candidate
+          echo "A5_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "f595b7e3592d1a8490a0037af8652aaf1548e256"
+          cp ../cc_shared_transport.py ../test_cc_shared_transport.py .
+          python -B -m unittest -v test_cc_shared_transport
