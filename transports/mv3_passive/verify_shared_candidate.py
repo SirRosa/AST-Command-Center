@@ -8,7 +8,7 @@ import sys
 import tempfile
 import zipfile
 
-from transports.mv3_passive.build_v017_candidate import CONTROLLER, SHARED_CORE, PAYLOAD, git_blob
+from transports.mv3_passive.build_v017_candidate import CONTROLLER, SHARED_CORE, PAYLOAD, git_blob, pinned_source
 
 def verify(path, commit):
     expected={"extension-payload/"+name for name in PAYLOAD}
@@ -64,6 +64,18 @@ print('EXTRACTED_CONTROLLER_IMPORTS_PASS='+str(len(names)))
         assert not list(root.rglob("local.json"))
         assert not list(root.rglob("routes.js"))
         assert not list(root.rglob("config.js"))
+        # The previous 151-case Windows regression did not include these
+        # changed scoped-admission surfaces. Run the existing tests from
+        # this exact source pin against the EXTRACTED package, not checkout
+        # modules. Test files are disposable and never enter the archive.
+        suites=("test_agent_control","test_generation_ingress",
+                "test_ingress_surface_integration","test_lifecycle_telemetry_integration")
+        for module in suites+("test_chat_lifecycle","test_agent_monitor"):
+            name=module+".py"
+            (controller/name).write_bytes(pinned_source(name,commit))
+        subprocess.run([sys.executable,"-B","-m","unittest","-v",*suites],
+                       cwd=controller,env=env,check=True)
+        print("EXTRACTED_SCOPED_ADMISSION_REGRESSION_PASS")
     print("SHARED_CONTROLLER_ARCHIVE_PIN_AND_CLOSURE_PASS")
     print("NO_INSTALL_OR_RELOAD")
 
