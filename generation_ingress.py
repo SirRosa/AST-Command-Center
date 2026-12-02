@@ -80,7 +80,9 @@ def fixture_boundary(c,project):
     paused(c)
     agents=c.execute("SELECT * FROM agents WHERE project=?",(project,)).fetchall()
     cc.require(bool(agents),"project has no registered agents")
+    from turn_budget import active
     for a in agents:
+        cc.require(active(c,project,a["id"]) is None,"turn reservation still active")
         fixture_url(a["url"])
         cc.require(a["state"]=="IDLE" and a["correlation"] is None,"unsettled agent")
     cc.require(not c.execute("""SELECT 1 FROM events WHERE project=? AND

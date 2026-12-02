@@ -186,6 +186,12 @@ def after_not_sent(c, row):
     a=c.execute("SELECT state,correlation FROM agents WHERE project=? AND id=?",(r["project"],r["agent"])).fetchone()
     if state in ("QUEUED","CANCELLED") and a["state"]=="IDLE" and a["correlation"] is None and not has_release(c,r):
         c.execute("UPDATE cc_turn_reservations SET phase='NOT_SENT' WHERE id=?",(r["id"],))
+        release_resources(c,r)
+
+
+def release_resources(c,r):
+    c.execute("DELETE FROM resource_locks WHERE project=? AND agent=? AND correlation=?",
+              (r["project"],r["agent"],r["correlation"]))
 
 
 def confirm_end(c, project, agent, correlation, *, operator_confirmed_inactive=False):
@@ -199,6 +205,7 @@ def confirm_end(c, project, agent, correlation, *, operator_confirmed_inactive=F
         row=c.execute("SELECT state FROM events WHERE id=?",(r["event_id"],)).fetchone()
         require(row is not None and row["state"]=="DELIVERED","delivery not settled")
     c.execute("UPDATE cc_turn_reservations SET phase='RELEASED' WHERE id=?",(r["id"],))
+    release_resources(c,r)
     c.execute("INSERT INTO log(event,action) VALUES(?,?)",(r["event_id"] or correlation,"budget-end-confirmed"))
 
 
@@ -207,6 +214,9 @@ def reserve_manual(q,c,project,agent,task,correlation,*,operator_confirmed=False
     require(operator_confirmed is True and cap(c) and not paused(c),"explicit pre-start reservation required")
     require(not managed(c,project),"managed fixture turn must use existing claim")
     require(not c.execute("SELECT 1 FROM project_pauses WHERE project=?",(project,)).fetchone(),"project paused")
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone():
+        require(not c.execute("""SELECT 1 FROM cl_generations WHERE project=? AND agent=?
+            AND state IN ('PREPARED','STAGED','UNCERTAIN')""",(project,agent)).fetchone(),"handoff unresolved")
     a=c.execute("SELECT state,correlation FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
     require(a is not None and a["state"]=="IDLE" and a["correlation"] is None,"registered idle agent required")
     require(not c.execute("""SELECT 1 FROM resource_requirements r JOIN resource_locks l
@@ -227,8 +237,8 @@ def cancel_manual(q,c,project,agent,correlation,*,operator_confirmed_no_effect=F
     changed=c.execute("""UPDATE agents SET state='IDLE',correlation=NULL WHERE project=? AND id=?
         AND state='WORKING' AND correlation=?""",(project,agent,correlation))
     require(changed.rowcount==1,"manual agent state changed")
-    q.release_resources(c,project,agent,correlation)
     c.execute("UPDATE cc_turn_reservations SET phase='NOT_SENT' WHERE id=?",(r["id"],))
+    release_resources(c,r)
     c.execute("INSERT INTO log(event,action) VALUES(?,?)",(correlation,"budget-manual-not-sent"))
 
 

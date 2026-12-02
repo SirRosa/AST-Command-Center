@@ -200,6 +200,8 @@ def safe_boundary(c,project,agent):
     a=c.execute("SELECT * FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
     cc.require(a is not None and a["state"]=="IDLE" and a["correlation"] is None,
                "agent not idle")
+    from turn_budget import active
+    cc.require(active(c,project,agent) is None,"turn reservation still active")
     fixture_url(a["url"])
     cc.require(not c.execute("SELECT 1 FROM events WHERE state='DISPATCHING' OR lease IS NOT NULL").fetchone(),
                "unsettled lease")

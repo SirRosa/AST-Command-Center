@@ -447,6 +447,8 @@ def authorize_resume(q,claim,observation,*,lifecycle_clear=False,max_age=5.0):
             return False
         from generation_ingress import managed
         if managed(c,event["project"]):return False
+        from turn_budget import valid_claim
+        if not valid_claim(c,event["project"],event["recipient"],event["id"]):return False
         intent=intent_for(c,event["id"])
         if intent is None:
             return False

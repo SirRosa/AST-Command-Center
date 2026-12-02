@@ -114,6 +114,7 @@ class Queue:
         with self.db() as c:
             require(budget.latched(c),"service limit is not latched")
             c.execute("UPDATE settings SET value='0' WHERE key='service_limit_latched'")
+            c.execute("UPDATE settings SET value='1' WHERE key='paused'")
             # Remain paused: clearing is not permission to send.
     def enable_turn_budget(self,maximum=6):
         with self.db() as c: budget.enable(c,maximum)
@@ -141,9 +142,14 @@ class Queue:
         with self.db() as c:
             require(c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1","pause before resource configuration")
             a=c.execute("SELECT state FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
-            require(a is not None and a["state"]=="IDLE","agent must be idle")
+            require(a is not None and a["state"]=="IDLE" and budget.active(c,project,agent) is None,
+                    "agent must be idle and unreserved")
             c.execute("INSERT OR IGNORE INTO resource_requirements VALUES(?,?,?)",(project,agent,resource))
     def release_resources(self,c,project,agent,correlation):
+        # A logical release is not proof the actual turn stopped. Keep its
+        # resource ownership with the budget until independent confirmation
+        # or a positively reconciled no-effect result.
+        if budget.cap(c) and budget.active(c,project,agent) is not None:return
         c.execute("DELETE FROM resource_locks WHERE project=? AND agent=? AND correlation=?",(project,agent,correlation))
     def ingest(self,e,repo):
         with self.db() as c:
