@@ -88,3 +88,32 @@ zwolnić zwykłym release ani anulowaniem ręcznego startu. PREPARED w pauzie
 nie zezwala na wysłanie wiadomości. Automatyczna live detekcja końca
 generacji/ograniczenia oraz rzeczywiste tworzenie i bootstrap/handoff
 wymagają późniejszej weryfikacji transportu; nie są dowiedzione tym pakietem.
+
+
+## SELF_HOSTING_FIRST — wspólna kolejka i istniejące wejścia
+
+Dla członków zespołu korzystających z istniejącej bazy operatora stosuj
+jawny tryb **scoped**, z wcześniej autoryzowanym lokalnym poświadczeniem
+przekazanym na standardowe wejście zgodnie z kontraktem agent_control.py.
+Nie przekazuj poświadczenia w argumentach, logach lub repozytorium.
+
+- `send_message.py --scoped --home <operator-home> --recipient ... --event-id ... --correlation-id ... --repository ... --commit ... --path ... [--release-correlation-id ...]`
+- `resume_agent.py --scoped --home <operator-home> reserve --recipient ... --event-id ... --correlation-id ... --repository ... --commit ... --path ... --release-correlation-id ...`
+- `resume_agent.py --scoped --home <operator-home> status --release-correlation-id ...`
+- `resume_agent.py --scoped --home <operator-home> cancel --release-correlation-id ... --reason ...`
+
+Wszystkie powyższe wywołania delegują do istniejącego agent_control, który
+wyprowadza tożsamość z przyznanego poświadczenia i nie tworzy drugiej bazy.
+Nie podawaj project/sender z argumentów: tożsamość jest z grantu. Tryb bez
+`--scoped` pozostaje starszym wejściem zaufanego operatora dla legacy DB,
+nie dla wspólnego runtime zespołu.
+
+Monitor fixture może teraz korzystać z niezależnego jawnego
+FixtureTurnEnd dla konkretnego odebranego eventu, korelacji, trwale
+przypiętej generacji i trasy. Dopiero zgodny świeży dowód nieaktywności
+po rozliczonej dostawie i release zwalnia rezerwację w tej samej Queue.
+Zmiana generacji pomiędzy zakończeniem tury a promocją wznowienia
+unieważnia zamiar. W trybie tym niepewna wysyłka zatrzymuje dyspozytor.
+Nie ma włączonego źródła rzeczywistych obserwacji ani live runtime:
+adapter i niezależne potwierdzenie w testach są syntetyczne. Nie
+uznawać tej implementacji za odbiór rzeczywistego SELF_HOSTING.

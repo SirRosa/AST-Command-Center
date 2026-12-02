@@ -339,5 +339,21 @@ def main(argv=None, stdin=None, *, generation_resolver=None):
     return 2 if result["result"] == "REJECTED" else 0
 
 
+def scoped_script(argv, *, action=None, stdin=None):
+    """Explicit aliases for send_message/resume_agent using the existing
+    scoped agent entrypoint. No alternate credentials or unscoped fallback.
+    """
+    p=AgentParser(add_help=False)
+    p.add_argument("--home",type=Path,default=OPERATOR_HOME)
+    opts,rest=p.parse_known_args(list(argv))
+    if action is None:
+        aliases={"reserve":"reserve","status":"resume-status","cancel":"cancel-resume"}
+        if not rest or rest[0] not in aliases:
+            p.error("invalid resume action")
+        action=aliases[rest.pop(0)]
+    require(action in ("send","reserve","resume-status","cancel-resume"),"invalid scoped action")
+    return main(["--home",str(opts.home),action,*rest],stdin=stdin)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -3,6 +3,9 @@
 Fixture adapter supplies independent simulated receipts and end observations.
 No real ChatGPT output, private API, actual transport or host operations.
 """
+import contextlib
+import hashlib
+import io
 import json
 import tempfile
 import time
@@ -12,7 +15,10 @@ from unittest.mock import patch
 
 import command_center as cc
 from agent_monitor import Monitor, QueueResumeHooks, Observation, Delivery, FixtureTurnEnd
-from cc_requests import send, reserve_resume
+from cc_requests import route_digest
+from agent_control import DB, CONFIG, POLICY
+import send_message
+import resume_agent
 
 P="SELF-HOST-MONITOR"
 REPO="Fixture/Command-Center"
@@ -87,8 +93,21 @@ class SelfHostingMonitorTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.sources=[dict(checkout=str(self.checkout),repository=REPO,project=P,branch="main",event_directory="events")]
-        self.path=self.root/"queue.sqlite3"
+        self.home=self.root/"operator"
+        self.home.mkdir()
+        self.path=self.home/DB
         self.q=cc.Queue(self.path,reference_format="plain")
+        (self.home/CONFIG).write_text(json.dumps({"sources":self.sources}),encoding="utf-8")
+        # These are disposable fixture-only credentials, never real account
+        # secrets. Existing scoped authentication derives actor from stdin.
+        self.tokens={"A5":"A"*43,"CC-3":"B"*43}
+        grants=[]
+        for actor,role,url,recipient in (("A5","worker",W,"CC-3"),("CC-3","coordinator",C,"A5")):
+            grants.append(dict(token_sha256=hashlib.sha256(self.tokens[actor].encode()).hexdigest(),
+                project=P,agent=actor,role=role,route_sha256=route_digest(url),expires_at=int(time.time())+600,
+                actions=["send","reserve","resume-status","cancel-resume"],recipients=[recipient],
+                event_types=["REPORT_READY","CHECKPOINT_READY","TURN_RELEASED"]+(["TASK_ASSIGNED"] if actor=="CC-3" else [])))
+        (self.home/POLICY).write_text(json.dumps({"version":1,"grants":grants}),encoding="utf-8")
         self.q.register(P,"A5",W,True)
         self.q.register(P,"CC-3",C,True)
         self.q.set_turn_role(P,"A5","executor")
@@ -124,12 +143,23 @@ class SelfHostingMonitorTests(unittest.TestCase):
         return Monitor(self.q,self.adapter,fixture=True,resume_hooks=QueueResumeHooks(lambda obs: True),
                        fixture_turn_end=self.adapter.ended)
 
+    def submit(self,ref,*,resume=False,actor=None):
+        args=["--scoped","--home",str(self.home)]
+        if resume:args.append("reserve")
+        for key in ("recipient","event_id","correlation_id","repository","commit","path","release_correlation_id"):
+            if ref[key] is not None:args.extend(["--"+key.replace("_","-"),ref[key]])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc=(resume_agent.main if resume else send_message.main)(args,stdin=io.StringIO(self.tokens[actor or ref["sender"]]))
+        result=json.loads(out.getvalue())
+        self.assertEqual(rc,2 if result["result"]=="REJECTED" else 0)
+        return result
+
     def ingest(self,*args,**kwargs):
-        self.assertEqual(send(self.q,self.sources,**self.event(*args,**kwargs))["result"],"ACCEPTED")
+        self.assertEqual(self.submit(self.event(*args,**kwargs))["result"],"ACCEPTED")
 
     def checkpoint(self,n,corr):
         ref=self.event("checkpoint"+str(n),"A5","CC-3","cp"+str(n),kind="CHECKPOINT_READY",release=corr)
-        self.assertEqual(reserve_resume(self.q,self.sources,**ref)["result"],"ACCEPTED")
+        self.assertEqual(self.submit(ref,resume=True)["result"],"ACCEPTED")
         return ref
 
     def correlation(self,event_id):
@@ -155,7 +185,7 @@ class SelfHostingMonitorTests(unittest.TestCase):
         resume_ids=[]
         for n in (1,2):
             ref=self.checkpoint(n,corr)
-            self.assertEqual(reserve_resume(self.q,self.sources,**ref)["result"],"DUPLICATE")
+            self.assertEqual(self.submit(ref,resume=True)["result"],"DUPLICATE")
             self.assertEqual(self.monitor.tick().status,"WAITING")
             self.assertEqual(self.q.turn_budget_status()["active"],1)
             if n==2:
@@ -209,13 +239,40 @@ class SelfHostingMonitorTests(unittest.TestCase):
         self.adapter.generation["A5"]="fixture-w1"
         self.assertTrue(self.delivered().startswith(cc.LOCAL_RESUME_PREFIX))
 
+    def test_generation_changes_after_exact_end_but_before_promotion(self):
+        self.start_worker()
+        self.checkpoint(1,"turn0")
+        self.adapter.end("A5","initial","turn0")
+        original=self.adapter.ended
+        def drift(*args):
+            proof=original(*args)
+            # Old turn really ended, but the next readiness probe sees a
+            # different fixture generation. The old intent cannot follow it.
+            self.adapter.generation["A5"]="replacement"
+            return proof
+        self.monitor.fixture_turn_end=drift
+        self.assertEqual(self.monitor.tick().status,"WAITING")
+        self.assertEqual(self.q.turn_budget_status()["active"],0)
+        with self.q.db() as c:
+            row=c.execute("SELECT state,reason FROM cc_resume_intents WHERE checkpoint='checkpoint1'").fetchone()
+            self.assertEqual(tuple(row),("INVALIDATED","GENERATION_CHANGED"))
+        self.assertEqual(self.adapter.deliveries,["initial"])
+
+    def test_scoped_wrappers_fail_closed_with_wrong_actor_and_never_create_legacy_db(self):
+        ref=self.event("initial","CC-3","A5","turn0")
+        self.assertEqual(self.submit(ref,actor="A5")["result"],"REJECTED")
+        self.assertEqual(self.q.state()["events"],[])
+        self.assertFalse((self.home/"queue.sqlite3").exists())
+        self.assertEqual(self.submit(ref)["result"],"ACCEPTED")
+        self.assertFalse((self.home/"queue.sqlite3").exists())
+
     def test_uncertain_delivery_pauses_and_never_promotes_resume(self):
         self.ingest("initial","CC-3","A5","turn0")
         self.adapter.next_outcome="UNCERTAIN"
         self.assertEqual(self.monitor.tick().status,"RECONCILE_REQUIRED")
         self.assertTrue(self.q.state()["paused"])
         ref=self.event("cp","A5","CC-3","cp1",kind="CHECKPOINT_READY",release="turn0")
-        self.assertEqual(reserve_resume(self.q,self.sources,**ref)["reason"],"TURN_NOT_CONFIRMED")
+        self.assertEqual(self.submit(ref,resume=True)["reason"],"TURN_NOT_CONFIRMED")
         self.assertEqual(self.monitor.tick().status,"PAUSED")
         self.assertEqual(self.adapter.deliveries,["initial"])
         self.assertEqual(self.q.turn_budget_status()["active"],1)

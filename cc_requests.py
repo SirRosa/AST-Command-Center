@@ -363,6 +363,10 @@ def promote_resume(q, observation, *, lifecycle_clear=False, max_age=5.0):
         if len(live)!=1:
             return None
         intent=live[0]
+        from turn_budget import resume_generation_matches
+        if not resume_generation_matches(c,intent,observation):
+            invalidate(c,intent,"GENERATION_CHANGED")
+            return None
         if intent["state"]=="PROMOTED":
             event=local_event(c,intent["promoted_event"])
             if event is None or event["state"]!="QUEUED":
@@ -415,7 +419,8 @@ def check_resume(c, event, intent, observation, lifecycle_clear, max_age, *, cla
     a=c.execute("SELECT url FROM agents WHERE project=? AND id=?",(intent["project"],intent["agent"])).fetchone()
     if not ready(observation,intent["project"],intent["agent"],a["url"],lifecycle_clear,max_age):
         return False
-    if observation.generation!=intent["generation"]:
+    from turn_budget import resume_generation_matches
+    if observation.generation!=intent["generation"] or not resume_generation_matches(c,intent,observation):
         invalidate(c,intent,"GENERATION_CHANGED")
         return False
     return True

@@ -321,6 +321,23 @@ def confirm_fixture_end(c, expected, evidence, *, max_age=5.0):
     return True
 
 
+def resume_generation_matches(c, intent, observation):
+    """Do not promote a checkpoint from an observed old generation to a
+    replacement document. Legacy/manual reservations have no fixture binding
+    and retain their existing explicit lifecycle approval requirements.
+    """
+    if not cap(c):
+        return True
+    rows=c.execute("""SELECT fixture_generation,fixture_route_digest FROM cc_turn_reservations
+        WHERE project=? AND agent=? AND correlation=? AND phase IN ('ACTIVE','RELEASED')
+          AND handoff_request IS NULL AND fixture_generation IS NOT NULL""",
+        (intent["project"],intent["agent"],intent["release_id"])).fetchall()
+    if not rows:
+        return True
+    return (len(rows)==1 and rows[0]["fixture_generation"]==observation.generation
+            and rows[0]["fixture_route_digest"]==hashlib.sha256(observation.target.url.encode("utf-8")).hexdigest())
+
+
 def after_not_sent(c, row):
     if not cap(c):
         return
