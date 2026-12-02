@@ -4,6 +4,7 @@ on:
     branches: [work/cc-a3-transport-poc]
     paths:
       - 'transports/mv3_passive/build_v017_candidate.py'
+      - 'transports/mv3_passive/verify_shared_candidate.py'
       - 'transports/mv3_passive/temporary_tabs.js'
       - 'transports/mv3_passive/test_registered_absence.cjs'
       - 'transports/mv3_passive/test_native_removal_order.cjs'
@@ -61,6 +62,16 @@ jobs:
           echo "TESTED_SHA=$(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -B transports/mv3_passive/build_v017_candidate.py dist/CC-V017-candidate.zip
+      - name: Build exact shared controller candidate (distribution only)
+        run: |
+          python -B transports/mv3_passive/build_v017_candidate.py dist/CC-V017-shared-candidate.zip --shared-controller --source-commit "$GITHUB_SHA"
+          python -B -m transports.mv3_passive.verify_shared_candidate dist/CC-V017-shared-candidate.zip "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CC-V017-shared-candidate
+          path: dist/CC-V017-shared-candidate.zip
+          retention-days: 30
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: CC-V017-candidate
