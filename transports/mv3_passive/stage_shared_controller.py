@@ -103,7 +103,7 @@ def _sources(paths):
 def _git(checkout, *args):
     # Read-only Git object access; no network, checkout, fetch or execution of
     # release code. Caller supplies trusted local object store.
-    return subprocess.check_output(["git", "-C", str(checkout), *args],
+    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(checkout), *args],
                                    timeout=30, stderr=subprocess.DEVNULL)
 
 
@@ -191,6 +191,8 @@ def prepare_controller_release(candidate, rollback, *, candidate_pin, rollback_p
     checkout = Path(checkout).absolute()
     require(checkout.is_dir() and not checkout.is_symlink()
             and checkout.resolve(strict=True) == checkout, "TRUSTED_GIT_STORE_REQUIRED")
+    require(not _git(checkout, "replace", "-l").strip(),
+            "RELEASE_GIT_REPLACEMENTS_PRESENT")
     current = _paths(CONTROLLER + SHARED_CORE)
     previous = _paths(rollback_paths)
     require(set(previous) <= set(current), "UNREVIEWED_ROLLBACK_PATH")

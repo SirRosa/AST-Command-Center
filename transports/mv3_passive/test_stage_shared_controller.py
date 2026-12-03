@@ -186,6 +186,14 @@ class ControllerStagingTests(unittest.TestCase):
             self.prepare(candidate=path, candidate_pin=pin)
         self.assert_no_stage()
 
+    def test_replacement_objects_reject_before_staging(self):
+        # A local replacement ref must not redefine an independently
+        # reviewed immutable commit, even in a disposable object store.
+        self.git("replace",self.new,self.old)
+        with self.assertRaisesRegex(ValueError,"RELEASE_GIT_REPLACEMENTS_PRESENT"):
+            self.prepare()
+        self.assert_no_stage()
+
     def test_bad_rollback_rejects_before_any_output(self):
         path, pin = self.archive("bad-old.zip", self.old, self.previous,
             lambda d, ix, e: ix.update(source_commit=self.new))

@@ -71,7 +71,7 @@ print('EXTRACTED_CONTROLLER_IMPORTS_PASS='+str(len(names)))
         # modules. Test files are disposable and never enter the archive.
         suites=("test_agent_control","test_generation_ingress",
                 "test_ingress_surface_integration","test_lifecycle_telemetry_integration",
-                "test_self_address")
+                "test_self_address","test_cc_receipt_source")
         for module in suites+("test_chat_lifecycle","test_agent_monitor","test_command_center","test_turn_cycle"):
             name=module+".py"
             (controller/name).write_bytes(pinned_source(name,commit))

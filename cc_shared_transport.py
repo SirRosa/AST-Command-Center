@@ -81,7 +81,8 @@ class SharedMV3Adapter:
     def __init__(self, queue: Queue, *, fixture_only=False,
                  observe_fixture=None, bind_fixture=None,
                  invoke_fixture: FixtureCommand | None = None,
-                 receipt_fixture=None, max_age=5.0, clock=time.monotonic):
+                 receipt_fixture=None, receipt_source=None,
+                 max_age=5.0, clock=time.monotonic):
         if type(max_age) not in (int,float) or not math.isfinite(max_age) or not 0<max_age<=5:
             raise ValueError("invalid fixture observation age")
         self.queue = queue
@@ -91,8 +92,19 @@ class SharedMV3Adapter:
         self.bind_fixture = bind_fixture
         self.invoke_fixture = invoke_fixture
         self.receipt_fixture = receipt_fixture
-        self.enabled = fixture_only is True and all(callable(x) for x in
-            (observe_fixture, bind_fixture, invoke_fixture, receipt_fixture))
+        self.receipt_source = receipt_source
+        if receipt_source is not None:
+            # Import only at construction; the reader shares our existing
+            # evidence types. There is no live constructor or source.
+            from cc_receipt_source import ReceiptSource
+            if (fixture_only is not True or receipt_fixture is not None
+                    or type(receipt_source) is not ReceiptSource
+                    or receipt_source.queue is not queue):
+                raise ValueError("exact shared fixture receipt source required")
+        receipt_ready=(callable(receipt_fixture) if receipt_source is None
+                       else callable(receipt_source.witness_reader))
+        self.enabled = fixture_only is True and receipt_ready and all(callable(x) for x in
+            (observe_fixture, bind_fixture, invoke_fixture))
 
     @staticmethod
     def _target(target):
@@ -206,6 +218,15 @@ class SharedMV3Adapter:
             cmd=self._command(job,target,generation,binding.binding)
             if cmd is None:
                 return result("NOT_SENT")
+            # Bind the cooperative proof baseline to the already reserved
+            # exact attempt BEFORE any effect. Keep the pin in local memory
+            # only; missing/failed preparation never invokes transport.
+            # The existing guard still reobserves and authorizes afterwards.
+            pin=None
+            if self.receipt_source is not None:
+                pin=self.receipt_source.prepare(job,fresh)
+                if pin is None:
+                    return result("NOT_SENT")
         except Exception:
             return result("NOT_SENT")
 
@@ -252,7 +273,8 @@ class SharedMV3Adapter:
         expectation=ReceiptExpectation(target,generation,cmd.event_id,cmd.correlation_id,
             job["lease"],hashlib.sha256(cmd.prompt.encode("utf-8")).hexdigest(),authorized_at)
         try:
-            receipt=self.receipt_fixture(expectation)
+            receipt=(self.receipt_source.fixture_receipt(pin,expectation)
+                     if self.receipt_source is not None else self.receipt_fixture(expectation))
             if (type(receipt) is FixtureReceipt and receipt.verified is True
                     and all(getattr(receipt,k)==getattr(expectation,k) for k in
                         ("target","generation","event_id","correlation_id","lease","prompt_sha256"))

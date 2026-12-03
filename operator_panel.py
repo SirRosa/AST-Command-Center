@@ -47,7 +47,9 @@ class Operator:
                 "only complete, explicitly isolated fixture transport is supported")
         if fixture_sources is not None:
             require(type(fixture_sources) is dict
-                    and set(fixture_sources)=={"observe_fixture","bind_fixture","invoke_fixture","receipt_fixture"}
+                    and set(fixture_sources) in (
+                        {"observe_fixture","bind_fixture","invoke_fixture","receipt_fixture"},
+                        {"observe_fixture","bind_fixture","invoke_fixture","witness_fixture"})
                     and all(callable(v) for v in fixture_sources.values()),
                     "exact fixture source set required")
         self.home = Path(home)
@@ -64,7 +66,14 @@ class Operator:
             from cc_shared_transport import SharedMV3Adapter
             # The C2 adapter is composed here AFTER the sole Queue is opened.
             # No public constructor path installs a real browser source.
-            fixture_adapter=SharedMV3Adapter(self.q,fixture_only=True,**fixture_sources)
+            sources=dict(fixture_sources)
+            if "witness_fixture" in sources:
+                from cc_receipt_source import ReceiptSource
+                # Existing trusted fixture Git configuration, same Queue.
+                # This is not a production source or a public enable switch.
+                sources["receipt_source"]=ReceiptSource(self.q,self.config["sources"],
+                    witness_reader=sources.pop("witness_fixture"))
+            fixture_adapter=SharedMV3Adapter(self.q,fixture_only=True,**sources)
         self.dispatcher = Monitor(self.q, fixture_adapter, fixture=injected,
             resume_hooks=QueueResumeHooks(fixture_lifecycle_clear) if injected else None,
             fixture_turn_end=fixture_turn_end,stop_event=self.stop)

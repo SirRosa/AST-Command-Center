@@ -19,6 +19,7 @@ from agent_monitor import Monitor, QueueResumeHooks, Observation, Delivery, Fixt
 from cc_requests import route_digest
 from operator_panel import Operator, exclusive_home
 from cc_shared_transport import SharedMV3Adapter, TransportBinding, FixtureReceipt
+from cc_receipt_source import ReceiptSource, InputWitness
 from agent_monitor import Target
 from agent_control import DB, CONFIG, POLICY
 import send_message
@@ -422,21 +423,33 @@ class SelfHostingMonitorTests(unittest.TestCase):
                     reason="PRECONDITION_FAILED",compositionAttempted=False,sendInvoked=False,background=None))
             # Independent disposable fixture ground truth, not a live input.
             with op.q.db() as c:
-                lease=c.execute("SELECT lease FROM events WHERE id=?",(cmd.event_id,)).fetchone()[0]
+                row=c.execute("SELECT lease,body FROM events WHERE id=?",(cmd.event_id,)).fetchone()
+                lease=row["lease"]
+                body=json.loads(row["body"])
             target=cmd.target
             generation=self.adapter.generation[target.agent]
             self.adapter.receipts[cmd.event_id]=(target,generation)
             self.adapter.deliveries.append(cmd.event_id)
             self.adapter.ready[target.agent]=False
-            observed[cmd.event_id]=FixtureReceipt(target,generation,cmd.event_id,cmd.correlation_id,
-                lease,hashlib.sha256(cmd.prompt.encode()).hexdigest(),time.monotonic(),True)
+            digest=hashlib.sha256(cmd.prompt.encode()).hexdigest()
+            # Simulated independent observed input, plus a real disposable
+            # immutable Git receipt. No evidence is echoed from the reader's
+            # expectation or a live chat.
+            receipt={k:body[k] for k in ("project_id","task_id","event_id","correlation_id","sender","recipient","document")}
+            receipt.update(receipt_source="NEW_CHAT_INPUT",manual_relay=False,attempt=1,
+                           generation_sha256=hashlib.sha256(generation.encode()).hexdigest(),prompt_sha256=digest)
+            commit=self.publish("receipts/"+cmd.event_id+".json",receipt)
+            observed[cmd.event_id]=InputWitness(target,generation,cmd.event_id,cmd.correlation_id,
+                lease,digest,time.monotonic(),commit,True,False)
             return dict(taken=True,status="INPUT_ACTION_CONFIRMED",result=dict(
                 status="INPUT_ACTION_CONFIRMED",reason="SEND_CLICK_RETURNED",compositionAttempted=True,
                 sendInvoked=True,background=True))
         sources=dict(observe_fixture=self.adapter.observe,bind_fixture=binding,
-                     invoke_fixture=invoke,receipt_fixture=lambda expected:observed.get(expected.event_id))
+                     invoke_fixture=invoke,witness_fixture=observed.get)
         def wait_event(predicate):
-            deadline=time.monotonic()+5
+            # Allow disposable Git/SQLite I/O; no change to receipt or
+            # readiness freshness. This deadline is only the test harness.
+            deadline=time.monotonic()+15
             while time.monotonic()<deadline:
                 rows=op.q.state()["events"]
                 for row in rows:
@@ -448,6 +461,8 @@ class SelfHostingMonitorTests(unittest.TestCase):
                         fixture_turn_end=self.adapter.ended,fixture_lifecycle_clear=lambda obs:True)
             self.assertIsInstance(op.dispatcher.adapter,SharedMV3Adapter)
             self.assertIs(op.dispatcher.adapter.queue,op.q)
+            self.assertIsInstance(op.dispatcher.adapter.receipt_source,ReceiptSource)
+            self.assertIs(op.dispatcher.adapter.receipt_source.queue,op.q)
             self.assertIs(op.dispatcher.queue,op.q)
             with patch.object(op,"poll_all"):
                 with op.running():
