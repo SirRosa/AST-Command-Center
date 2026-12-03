@@ -129,3 +129,24 @@ Niepewne wysłanie pozostaje w pauzie; restart, upływ czasu i sam
 checkpoint nie rozliczają go. Anulowanie/handoff/zmiana generacji
 unieważniają oczekujący zamiar. Starsze lub live trasy bez takiego
 powiązania nadal odrzucają niepotwierdzoną turę.
+
+
+## SELF_ADDRESS — rejestracja i rozliczenie początkowej tożsamości
+
+Scalony moduł CC-E udostępnia w istniejącym uwierzytelnionym `agent_control status`
+wyłącznie logiczną generację i nieprzezroczysty route_id. BOUND oznacza
+powiązanie grantu z rejestrem, nie potwierdzenie gotowości rozmowy.
+Nie ma automatycznego wykrywania tożsamości aktualnego czatu.
+
+W wewnętrznym, jawnym trybie fixture InitialAddress zapisuje przed
+odczytem capture atomową intencję PREPARED w istniejącym lifecycle i
+rezerwację w tym samym budżecie roli/globalnym. Bez zastępczego URL lub
+agenta IDLE. Rejestracja po zgodnym, niezależnym dowodzie completion
+rozlicza tę rezerwację i aktywuje wpis w jednej transakcji. Nieznany
+wynik i wyłączny restart właściciela oznaczają UNCERTAIN, zachowanie
+rezerwacji oraz pauzę. Anulowanie wymaga niezależnego potwierdzenia
+braku skutku; anulowany request/generation nie są ponawiane.
+Moduł przeglądarkowy self_address.js pozostaje nieaktywnym źródłem,
+poza przypiętym payloadem V017. Brak podłączenia rzeczywistych źródeł
+autoryzacji, capture, receipt/inactivity i provisioningu grantu. Nie
+ma polecenia CLI/HTTP uruchamiającego tę ścieżkę ani zgody na instalację.

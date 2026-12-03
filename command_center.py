@@ -96,6 +96,7 @@ class Queue:
                 c.execute("UPDATE settings SET value='1' WHERE key='paused'")
                 c.execute("INSERT INTO log(event,action) VALUES(NULL,'budget-recovery-inconsistent')")
                 return
+            budget.recover_initial(c)
             recover(self,c)
             c.execute("UPDATE agents SET state='UNCERTAIN' WHERE state='DISPATCHING'")
             c.execute("UPDATE events SET state='UNCERTAIN',detail='dispatcher restarted during delivery' WHERE state='DISPATCHING'")

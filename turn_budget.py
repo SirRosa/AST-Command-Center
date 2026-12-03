@@ -141,7 +141,8 @@ def consistent(c):
             WHERE project=? AND agent=? AND request_id=? AND predecessor IS NULL
               AND route_digest IS NULL AND state IN ('PREPARED','UNCERTAIN')""",
             (r["project"],r["agent"],r["handoff_request"])).fetchone()
-        if initial is None or r["role"] not in (("conductor",) if initial["role"]=="coordinator" else ("executor","tester")):
+        if (initial is None or initial["role"] not in ("coordinator","worker")
+                or r["role"] not in (("conductor",) if initial["role"]=="coordinator" else ("executor","tester"))):
             return False
     if c.execute("""SELECT 1 FROM events e LEFT JOIN cc_turn_reservations r
         ON r.event_id=e.id AND r.project=e.project AND r.agent=e.recipient AND r.phase='ACTIVE'
@@ -452,6 +453,26 @@ def cancel_manual(q,c,project,agent,correlation,*,operator_confirmed_no_effect=F
 
 def initial_correlation(request_id):
     return "cc-initial-"+hashlib.sha256(request_id.encode("utf-8")).hexdigest()
+
+
+def recover_initial(c):
+    """Exclusive restart loses the in-memory initial owner/ticket.
+    Keep the already counted capacity; mark the exact pending metadata
+    uncertain rather than reissuing a bootstrap. No new external action.
+    """
+    if not cap(c) or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone():
+        return
+    rows=c.execute("""SELECT g.request_id,g.project,g.agent FROM cl_generations g
+        JOIN cc_turn_reservations r ON r.handoff_request=g.request_id
+          AND r.project=g.project AND r.agent=g.agent AND r.phase='ACTIVE'
+        WHERE g.predecessor IS NULL AND g.route_digest IS NULL AND g.state='PREPARED'
+          AND r.task='initial-bootstrap'""").fetchall()
+    for row in rows:
+        c.execute("UPDATE cl_generations SET state='UNCERTAIN',changed=? WHERE request_id=? AND state='PREPARED'",
+                  (time.time(),row["request_id"]))
+        c.execute("INSERT INTO log(event,action) VALUES(?,?)",(row["request_id"],"initial-bootstrap-owner-lost"))
+    if rows:
+        c.execute("UPDATE settings SET value='1' WHERE key='paused'")
 
 
 def reserve_initial(c, project, agent, request_id, lifecycle_role, budget_role, watermark):

@@ -187,11 +187,17 @@ class InitialTests(unittest.TestCase):
 
     def test_initial_bootstrap_occupies_capacity_and_survives_restart(self):
         self.q.enable_turn_budget(1)
+        self.q.set_turn_role(fixture.P,fixture.W,"executor")
         instance=self.make()
         self.missing("PREPARED")
         self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.q.pause(False)
+        with self.assertRaisesRegex(ValueError,"turn budget unavailable"):
+            self.q.reserve_manual_turn(fixture.P,fixture.W,"T","other",operator_confirmed=True)
+        self.q.pause(True)
         self.q=cc.Queue(self.q.path)
         self.q.recover()
+        self.missing("UNCERTAIN")
         self.assertEqual(self.q.turn_budget_status()["active"],1)
         self.assertTrue(self.q.state()["paused"])
         with self.assertRaises(ValueError):
@@ -212,6 +218,9 @@ class InitialTests(unittest.TestCase):
             instance.register()
         with self.assertRaises(ValueError):
             self.make()
+        self.q.pause(False)
+        self.q.reserve_manual_turn(fixture.P,fixture.W,"T","other",operator_confirmed=True)
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
 
     def test_full_budget_denies_initial_before_any_capture(self):
         self.q.enable_turn_budget(1)
