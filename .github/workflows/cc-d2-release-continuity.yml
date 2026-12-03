@@ -1,0 +1,33 @@
+name: CC-D2 release continuity
+on:
+  push:
+    branches: [work/cc-d2-transport-verification]
+    paths:
+      - transports/mv3_passive/stage_shared_controller.py
+      - transports/mv3_passive/test_stage_shared_controller.py
+      - .github/workflows/cc-d2-release-continuity.yml
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 289a010135c9ee685fd551a4bffbf97d78c4e3db
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test staging against existing exact builder and staging contract
+        shell: bash
+        run: |
+          echo "D2_SHA=$(git rev-parse HEAD)"
+          cd candidate
+          echo "A5_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "289a010135c9ee685fd551a4bffbf97d78c4e3db"
+          cp ../transports/mv3_passive/stage_shared_controller.py transports/mv3_passive/
+          cp ../transports/mv3_passive/test_stage_shared_controller.py transports/mv3_passive/
+          python -B -m unittest -v transports.mv3_passive.test_stage_shared_controller
