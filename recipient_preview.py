@@ -74,6 +74,7 @@ def project(fixture):
             or not _match(r"[A-Za-z0-9_-]{1,120}",fixture.task_id)
             or not _match(r"[A-Za-z0-9_-]{1,120}",fixture.recipient)
             or not _match(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+",fixture.repository)
+            or fixture.repository.rsplit("/",1)[1] in (".","..")
             or type(fixture.pins) is not tuple
             or not all(type(p) is Pin and _match(r"[a-f0-9]{40}",p.commit)
                        and _match(r"[a-f0-9]{40}",p.blob) for p in fixture.pins)
@@ -152,6 +153,7 @@ def project(fixture):
                         or ("result" in positions and positions["result"] >= positions["terminal"])
                         or not isinstance(value,str) or not 0 < len(value.strip()) <= 1000):
                     raise ValueError("reason/order")
+                value.encode("utf-8")  # reject unpaired JSON surrogates before HTML rendering
                 terminal, reason = "BLOKER", value.strip()
             else:
                 raise ValueError("status")

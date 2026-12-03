@@ -555,11 +555,13 @@ class RecipientPreviewTests(unittest.TestCase):
         with ExitStack() as stack:
             targets=("operator_panel.poll","operator_panel.subprocess.run",
                      "operator_panel.play_notices","agent_monitor.Monitor.tick",
-                     "webbrowser.open","cc_shared_transport.SharedMV3Adapter.dispatch")
+                     "webbrowser.open","cc_shared_transport.SharedMV3Adapter.observe",
+                     "cc_shared_transport.SharedMV3Adapter.deliver",
+                     "cc_mv3_bridge.MV3CCBridge.dispatch_once")
             # No transport adapter is constructed; forbid every effect path
             # that the read-only projection must never use.
             mocks=[stack.enter_context(patch(target,side_effect=AssertionError(target)))
-                   for target in targets[:-1]]
+                   for target in targets]
             for method in ("ingest","claim","finish","reconcile","release_resources",
                            "confirm_turn_end","pause","reserve_manual_turn"):
                 mocks.append(stack.enter_context(patch.object(q,method,side_effect=AssertionError(method))))
@@ -594,6 +596,7 @@ class RecipientPreviewTests(unittest.TestCase):
             Operator(home,recipient_preview=self.base)
         self.assertFalse(home.exists())
         self.assertNotIn('id="recipient-preview"',Operator(home,fixture=True).render())
+        self.assertNotIn('id="recipient-preview"',Operator(Path(self.temp.name)/"ordinary-manual").render())
         with self.assertRaises(ValueError):
             Operator(home,fixture=True,recipient_preview=self.base)
 
@@ -636,6 +639,8 @@ class RecipientPreviewTests(unittest.TestCase):
         self.card(replace(self.base,records=(result,receipt,terminal)),"ODEBRANE","UNKNOWN",error=True)
         self.card(replace(self.base,pins=(self.pins[1],self.pins[0],self.pins[2])),
                   "UNKNOWN","UNKNOWN",error=True)
+        self.card(replace(self.base,repository="example/.."),"UNKNOWN","UNKNOWN",error=True)
+        self.card(self.variant("terminal",b'{"status":'),"ODEBRANE","UNKNOWN",error=True)
 
     def test_a5_done_and_exact_result(self):
         receipt,result,terminal=self.records
@@ -660,7 +665,7 @@ class RecipientPreviewTests(unittest.TestCase):
         self.assertIn("Brak fikcyjnego wejścia &lt;script&gt;alert(1)&lt;/script&gt;",card)
         self.assertNotIn("<script>",card)
         self.assertNotIn("href=",card)
-        for reason in ("","  ",None):
+        for reason in ("","  ",None,"\ud800"):
             bad=self.variant("terminal",{**data,"reason":reason})
             self.card(replace(bad,records=(bad.records[0],bad.records[2])),
                       "ODEBRANE","UNKNOWN",error=True)
