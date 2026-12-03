@@ -210,38 +210,46 @@ class Queue:
     def authorize_resume(self, claim, observation, *, lifecycle_clear=False, max_age=5.0):
         from cc_requests import authorize_resume
         return authorize_resume(self, claim, observation, lifecycle_clear=lifecycle_clear, max_age=max_age)
+    def _select_claim(self,c,fixture=False,available=None,max_deliveries=None, *,
+                      resume_observation=None,resume_lifecycle_clear=False,resume_max_age=5.0,_fixture_turn=False):
+        """Select in Queue order, with no reservation, lease or write."""
+        if budget.paused(c): return None
+        if max_deliveries is not None:
+            require(type(max_deliveries) is int and max_deliveries>0,"invalid delivery cap")
+            if c.execute("SELECT COUNT(*) FROM events WHERE state IN ('DELIVERED','DISPATCHING','UNCERTAIN')").fetchone()[0]>=max_deliveries:return None
+        # Single in-flight transport; one active turn per agent.
+        if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone(): return None
+        rows=c.execute("""SELECT e.*,a.url FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id
+            WHERE e.state='QUEUED' AND a.state='IDLE' AND (a.url LIKE 'http://127.0.0.1:%')=? AND e.retry_after<=?
+            AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=e.project)
+            AND NOT EXISTS (SELECT 1 FROM resource_requirements r JOIN resource_locks l ON l.resource=r.resource WHERE r.project=e.project AND r.agent=e.recipient)
+            ORDER BY e.local_resume,e.seq""",(int(fixture),time.time())).fetchall()
+        row=None
+        from generation_ingress import managed
+        for candidate in rows:
+            if managed(c,candidate["project"]):
+                if not _fixture_turn:continue
+                from generation_turns import eligible
+                if not eligible(c,candidate):continue
+            elif _fixture_turn:continue
+            if available is not None and candidate["url"] not in available:continue
+            if candidate["local_resume"]:
+                from cc_requests import resume_claim_allowed
+                if not resume_claim_allowed(c,candidate,fixture,resume_observation,resume_lifecycle_clear,resume_max_age):continue
+            body=json.loads(candidate["body"])
+            if budget.cap(c) and (body.get("schema_version")!=2 or not budget.can_reserve(
+                    c,candidate["project"],candidate["recipient"],body["correlation_id"],candidate["id"])):
+                continue
+            row=candidate;break
+        return row
+
     def claim(self,fixture=False,available=None,max_deliveries=None,event_id=None, *,
               resume_observation=None,resume_lifecycle_clear=False,resume_max_age=5.0,_fixture_turn=False):
         require(not _fixture_turn or (fixture is True and event_id is not None and available is not None and len(available)==1),"explicit targeted fixture turn required")
         with self.db() as c:
-            if budget.paused(c): return None
-            if max_deliveries is not None:
-                require(type(max_deliveries) is int and max_deliveries>0,"invalid delivery cap")
-                if c.execute("SELECT COUNT(*) FROM events WHERE state IN ('DELIVERED','DISPATCHING','UNCERTAIN')").fetchone()[0]>=max_deliveries:return None
-            # Single in-flight transport; one active turn per agent.
-            if c.execute("SELECT 1 FROM events WHERE state='DISPATCHING'").fetchone(): return None
-            rows=c.execute("""SELECT e.*,a.url FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id
-                WHERE e.state='QUEUED' AND a.state='IDLE' AND (a.url LIKE 'http://127.0.0.1:%')=? AND e.retry_after<=?
-                AND NOT EXISTS (SELECT 1 FROM project_pauses p WHERE p.project=e.project)
-                AND NOT EXISTS (SELECT 1 FROM resource_requirements r JOIN resource_locks l ON l.resource=r.resource WHERE r.project=e.project AND r.agent=e.recipient)
-                ORDER BY e.local_resume,e.seq""",(int(fixture),time.time())).fetchall()
-            row=None
-            from generation_ingress import managed
-            for candidate in rows:
-                if managed(c,candidate["project"]):
-                    if not _fixture_turn:continue
-                    from generation_turns import eligible
-                    if not eligible(c,candidate):continue
-                elif _fixture_turn:continue
-                if available is not None and candidate["url"] not in available:continue
-                if candidate["local_resume"]:
-                    from cc_requests import resume_claim_allowed
-                    if not resume_claim_allowed(c,candidate,fixture,resume_observation,resume_lifecycle_clear,resume_max_age):continue
-                body=json.loads(candidate["body"])
-                if budget.cap(c) and (body.get("schema_version")!=2 or not budget.can_reserve(
-                        c,candidate["project"],candidate["recipient"],body["correlation_id"],candidate["id"])):
-                    continue
-                row=candidate;break
+            row=self._select_claim(c,fixture,available,max_deliveries,
+                resume_observation=resume_observation,resume_lifecycle_clear=resume_lifecycle_clear,
+                resume_max_age=resume_max_age,_fixture_turn=_fixture_turn)
             # Targeted manual claim must not silently reserve a different event or skip an earlier eligible event for this agent.
             if row is None or (event_id is not None and row["id"]!=event_id):return None
             e=json.loads(row["body"]); lease=secrets.token_hex(24)

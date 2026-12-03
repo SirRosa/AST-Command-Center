@@ -4,6 +4,7 @@ import re
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -289,6 +290,194 @@ class BudgetPanel(unittest.TestCase):
         self.post("budget-manual-cancel",project="P",agent="C",correlation="m1",checked="yes")
         self.assertEqual(self.op.q.turn_budget_status()["active"],0)
         self.post("pause",value="0")
+
+
+class Operator01(unittest.TestCase):
+    """DEC-004 O1–O5: only disposable HTTP/Queue, no live sources or runtime."""
+    tearDown=ManualWorkflow.tearDown
+    get=ManualWorkflow.get
+    post=ManualWorkflow.post
+    state=ManualWorkflow.state
+    lease=ManualWorkflow.lease
+    claim=ManualWorkflow.claim
+    finish=ManualWorkflow.finish
+
+    def setUp(self):
+        # Tripwires also cover accidentally swallowed calls; the fixture HTTP
+        # server alone is running, on OS-assigned loopback port 0.
+        for target in ("operator_panel.poll", "operator_panel.subprocess.run",
+                       "operator_panel.play_notices", "agent_monitor.Monitor.tick",
+                       "webbrowser.open"):
+            guard=patch(target,side_effect=AssertionError("unexpected external effect: "+target))
+            mocked=guard.start()
+            self.addCleanup(guard.stop)
+            self.addCleanup(mocked.assert_not_called)
+        ManualWorkflow.setUp(self)
+        self.assert_isolated()
+
+    def assert_isolated(self):
+        home=Path(self.temp.name)
+        self.assertEqual(home,self.op.home)
+        self.assertEqual(home/"operator-queue.sqlite3",self.op.q.path)
+        self.assertEqual(home/"operator.json",self.op.config_path)
+        self.assertTrue(self.op.fixture)
+        self.assertFalse(self.op._fixture_dispatch)
+        self.assertIsNone(self.op._runtime_thread)
+        self.assertEqual("MANUAL_ONLY",self.op.runtime_status())
+        self.assertEqual({"sources":[],"voice_files":{}},self.op.config)
+        self.assertFalse(self.op.config_path.exists())
+        self.assertEqual("127.0.0.1",self.server.server_address[0])
+        self.assertNotIn(self.server.server_port,(0,8765,8876))
+
+    def snapshot(self):
+        # Full relevant semantic rows (including hidden leases and every log),
+        # not production-file hashes or the truncated UI history.
+        tables=("events","agents","log","settings","project_pauses",
+                "resource_requirements","resource_locks","cc_turn_roles",
+                "cc_turn_reservations","notices")
+        with self.op.q.db() as c:
+            c.execute("PRAGMA query_only=ON")
+            return {table:[tuple(row) for row in c.execute(
+                "SELECT * FROM "+table+" ORDER BY rowid")] for table in tables}
+
+    def next_card(self,page=None):
+        page=self.get() if page is None else page
+        self.assertEqual(1,page.count('<section id="next-task">'))
+        return page.split('<section id="next-task">',1)[1].split('</section>',1)[0]
+
+    def assert_no_suggestion(self,card):
+        self.assertNotIn('name="action" value="claim"',card)
+        self.assertNotIn("Przypięte zadanie:",card)
+
+    def guarded_pair(self):
+        self.post("budget-role",project="P",agent="W",role="executor")
+        self.post("budget-role",project="P",agent="C",role="conductor")
+        self.post("budget-enable",maximum="1",checked="yes")
+        q=self.op.q
+        q.ingest(event("job-one","C","W","turn-one"),REPO)
+        q.ingest(event("job-two","W","C","turn-two"),REPO)
+        self.post("pause",value="0")
+        self.claim("job-one")
+        return q
+
+    def sent_logs(self):
+        with self.op.q.db() as c:
+            return [(row["event"],row["action"]) for row in c.execute(
+                "SELECT event,action FROM log WHERE action='SENT' ORDER BY seq")]
+
+    def test_o1_next_read_only(self):
+        q=self.op.q
+        q.ingest(event("blocked","C","W","blocked-turn","BLOCKED",requires_user=True),REPO)
+        first=event("first","C","W","first-correlation")
+        first["task_id"]="first-task"
+        first["document"]={"repository":REPO,"commit":"b"*40,"path":"tasks/first.md"}
+        q.ingest(first,REPO)
+        q.ingest(event("later-same-agent","C","W","later-turn"),REPO)
+        self.post("register",project="Q",agent="C",url=self.url+"/fixture/qc")
+        self.post("register",project="Q",agent="W",url=self.url+"/fixture/qw")
+        second=event("other-project","C","W","other-turn")
+        second["project_id"]="Q"
+        q.ingest(second,REPO)
+        self.assert_no_suggestion(self.next_card())  # global pause
+        self.post("pause",value="0")
+        before=self.snapshot()
+        card=self.next_card()
+        for value in ("Następne zadanie","Zdarzenie: first","Projekt: P","Adresat: W",
+                      "Zadanie: first-task","Korelacja: first-correlation",
+                      "https://github.com/"+REPO+"/blob/"+"b"*40+"/tasks/first.md",
+                      'name="event" value="first"',"deklaracja operatora"):
+            self.assertIn(value,card)
+        for value in ("other-project","later-same-agent","Zdarzenie: blocked"):
+            self.assertNotIn(value,card)
+        self.assertEqual(card,self.next_card())
+        self.assertEqual(before,self.snapshot())
+        # The stale displayed event is no longer eligible, but another one is.
+        self.post("project",project="P",value="1")
+        self.assertIn("Zdarzenie: other-project",self.next_card())
+        stale=self.snapshot()
+        self.claim("first",400)
+        self.assertEqual(stale,self.snapshot())
+        self.post("project",project="Q",value="1")
+        self.assert_no_suggestion(self.next_card())
+        self.post("project",project="P",value="0")
+        self.claim("later-same-agent",400)  # existing per-route ordering
+        page=self.claim("first")
+        self.assertIn("Aktywna rezerwacja: first",page)
+        self.assertIn("oczekiwanie na jawne rozliczenie",self.next_card(page))
+        self.assert_no_suggestion(self.next_card(page))
+        self.assertEqual("DISPATCHING",self.state("first"))
+        self.assertEqual("QUEUED",self.state("later-same-agent"))
+        self.assertIsNone(self.lease("other-project"))
+        self.finish("first","UNCERTAIN")
+        self.post("project",project="Q",value="0")
+        self.assertIn("Nierozliczony wynik",self.next_card())
+        self.assert_no_suggestion(self.next_card())
+        self.post("service-limit")
+        self.assert_no_suggestion(self.next_card())
+
+    def test_o2_confirmed(self):
+        q=self.guarded_pair()
+        active=q.turn_budget_status()["reservations"]
+        self.assertEqual(1,len(active))
+        self.assertEqual("job-one",active[0]["event_id"])
+        page=self.get()
+        self.assertIn("Deklaracja operatora: sprawdziłem wynik ręcznej czynności",page)
+        self.assertIn("nie jest to niezależny dowód odbioru ani końca tury",page)
+        self.finish("job-one","SENT")
+        self.assertEqual("DELIVERED",self.state("job-one"))
+        self.assertEqual("QUEUED",self.state("job-two"))
+        self.assertIsNone(self.lease("job-two"))
+        self.assertEqual(["job-one"],[e["id"] for e in q.state()["events"] if e["state"]=="DELIVERED"])
+        self.assertEqual("WORKING",next(a["state"] for a in q.state()["agents"] if a["id"]=="W"))
+        self.assertEqual([("job-one","SENT")],self.sent_logs())
+        self.assertEqual(active,q.turn_budget_status()["reservations"])
+        self.assert_no_suggestion(self.next_card())  # no slot; logical SENT is not end
+        self.claim("job-two",400)
+        self.assertEqual(active,q.turn_budget_status()["reservations"])
+
+    def test_o3_no_confirmation(self):
+        q=self.guarded_pair()
+        lease=self.lease("job-one")
+        self.assertIsNotNone(lease)
+        active=q.turn_budget_status()["reservations"]
+        before=self.snapshot()
+        self.assert_no_suggestion(self.next_card())
+        self.assertEqual(before,self.snapshot())  # no POST finish
+        for fields in ({},{"checked":"no"}):
+            self.post("finish",400,event="job-one",lease=lease,outcome="SENT",**fields)
+            self.assertEqual(before,self.snapshot())
+            self.assertEqual("DISPATCHING",self.state("job-one"))
+            self.assertEqual(lease,self.lease("job-one"))
+            self.assertEqual(active,q.turn_budget_status()["reservations"])
+            self.assertEqual([],self.sent_logs())
+            self.assertEqual("QUEUED",self.state("job-two"))
+            self.assertIsNone(self.lease("job-two"))
+
+    def test_o4_duplicate(self):
+        q=self.guarded_pair()
+        form=dict(event="job-one",lease=self.lease("job-one"),outcome="SENT",checked="yes")
+        self.post("finish",**form)
+        after=self.snapshot()
+        self.post("finish",400,**form)  # exact same fields, including old lease
+        self.assertEqual(after,self.snapshot())
+        self.assertEqual([("job-one","SENT")],self.sent_logs())
+        self.assertEqual("DELIVERED",self.state("job-one"))
+        self.assertEqual("QUEUED",self.state("job-two"))
+        self.assertIsNone(self.lease("job-two"))
+        self.assertEqual(1,q.turn_budget_status()["active"])
+
+    def test_o5_isolation(self):
+        self.assert_isolated()
+        with self.op.q.db() as c:
+            self.assertEqual({self.url+"/fixture/c",self.url+"/fixture/w"},
+                             {row[0] for row in c.execute("SELECT url FROM agents")})
+            self.assertEqual(0,c.execute("SELECT count(*) FROM events").fetchone()[0])
+        before=self.snapshot()
+        self.assert_no_suggestion(self.next_card())
+        self.assertEqual(before,self.snapshot())
+        self.assertEqual([],self.sent_logs())
+        self.assertEqual(0,self.op.q.turn_budget_status()["active"])
+
 
 if __name__=="__main__":
     unittest.main()

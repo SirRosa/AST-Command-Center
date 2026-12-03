@@ -174,8 +174,10 @@ class Operator:
         # Metadata only; not a readiness observation or authorization.
         return self._runtime_status.status
 
-    def snapshot(self, *, with_budget=False):
+    def snapshot(self, *, with_budget=False, with_next=False):
         with self.q.db() as c:
+            # Render uses one consistent snapshot; the connection cannot write.
+            c.execute("PRAGMA query_only=ON")
             paused = budget.paused(c)
             agents = [dict(x) for x in c.execute("SELECT * FROM agents ORDER BY project,id")]
             events = [dict(x) for x in c.execute("SELECT e.*,a.url,a.state AS agent_state FROM events e JOIN agents a ON e.project=a.project AND e.recipient=a.id ORDER BY e.seq DESC")]
@@ -185,7 +187,13 @@ class Operator:
             if with_budget:
                 guard=budget.status(c)
                 assigned={(x["project"],x["agent"]):x["role"] for x in c.execute("SELECT * FROM cc_turn_roles")}
-                return paused, agents, events, projects, locks, history, guard, assigned
+                result = paused, agents, events, projects, locks, history, guard, assigned
+                if with_next:
+                    candidate = None
+                    if not self._fixture_dispatch and not self.stop.is_set():
+                        candidate = self.q._select_claim(c,self.fixture,max_deliveries=self.config.get("max_deliveries"))
+                    return (*result, dict(candidate) if candidate is not None else None)
+                return result
         return paused, agents, events, projects, locks, history
 
     def prepare_shutdown(self, confirmed):
@@ -287,8 +295,19 @@ class Operator:
     def chat(url):
         return f'<a href="{esc(url)}" target="_blank" rel="noopener noreferrer">Otwórz rozmowę</a>'
 
+    def manual_claim_form(self, event, *, disabled=False):
+        return self.chat(event["url"]) + self.form("claim",
+            '<label class="check"><input type="checkbox" name="ready" value="yes" required> Agent gotowy — deklaracja operatora</label>'
+            + self.button("Rezerwuj",True,disabled),event=event["id"])
+
+    @staticmethod
+    def document_link(body):
+        from urllib.parse import quote
+        doc = body["document"]
+        return "https://github.com/"+doc["repository"]+"/blob/"+doc["commit"]+"/"+quote(doc["path"],safe="/")
+
     def render(self, message=""):
-        paused, agents, events, projects, locks, history, guard, assigned = self.snapshot(with_budget=True)
+        paused, agents, events, projects, locks, history, guard, assigned, candidate = self.snapshot(with_budget=True,with_next=True)
         with self.lock:
             sources = list(self.config["sources"])
             voice = dict(self.config.get("voice_files", {}))
@@ -345,10 +364,33 @@ class Operator:
         out.append('<details><summary>Konfiguracja budżetu (w pauzie)</summary>'+
             f("budget-role",field("project","Projekt")+field("agent","Agent")+role_options+b("Przypisz rolę",disabled=not paused))+
             f("budget-enable",field("maximum","Maks. tur (1–6)",str(guard["cap"] or 6))+check("Wszystkie tury CC rozliczone")+b("Ustaw budżet",disabled=not paused or bool(reservations)))+'</details></section>')
+        out.append('<section id="next-task"><h2>Następne zadanie</h2>')
+        if self._fixture_dispatch:
+            out.append('<p>Własność runtime fixture — brak ręcznej sugestii.</p>')
+        elif current:
+            out.append('<p>Aktywna rezerwacja — oczekiwanie na jawne rozliczenie.</p>')
+        elif self.stop.is_set():
+            out.append('<p>Panel zatrzymywany — brak nowej sugestii.</p>')
+        elif paused:
+            out.append('<p>PAUSED — brak sugestii do wysyłki.</p>')
+        elif any(e["state"] == "UNCERTAIN" for e in events) or any(a["state"] == "UNCERTAIN" for a in agents):
+            out.append('<p>Nierozliczony wynik — najpierw sprawdź rekoncyliację.</p>')
+        elif candidate is None:
+            out.append('<p>Brak dopuszczalnego zdarzenia według reguł kolejki.</p>')
+        else:
+            body = json.loads(candidate["body"])
+            doc = body["document"]
+            out.append('<p class="muted">Podgląd kolejki, nie rezerwacja ani pomiar gotowości rozmowy. Stan może się zmienić; rezerwacja ponownie sprawdzi warunki.</p>'
+                +'<p><strong>Zdarzenie: '+esc(candidate["id"])+'</strong><br>Projekt: '+esc(candidate["project"])
+                +'<br>Adresat: '+esc(candidate["recipient"])+'<br>Zadanie: '+esc(body["task_id"])
+                +'<br>Korelacja: '+esc(body["correlation_id"])+'<br><a href="'+esc(self.document_link(body))
+                +'" target="_blank" rel="noopener noreferrer">Przypięte zadanie: '+esc(doc["path"])+'</a><br>Commit: '+esc(doc["commit"])+'</p>'
+                +self.manual_claim_form(candidate))
+        out.append('</section>')
         if current and self._fixture_dispatch:
             out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>Własność wspólnego runtime fixture. Brak ręcznego przekazywania lub rozliczenia.</p></section>')
         elif current:
-            out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>'+esc(current["project"]+" / "+current["recipient"])+' · '+self.chat(current["url"])+'</p><p>Sprawdź, czy rozmowa nadal jest gotowa. Skopiuj wiadomość, wklej i wyślij samodzielnie. Nie wysyłaj ponownie, jeśli wynik jest niepewny. W razie pauzy nie wysyłaj nowej wiadomości.</p><textarea id="message" readonly>'+esc(self.q.render_prompt(json.loads(current["body"])))+'</textarea><button type="button" id="copy">Kopiuj wiadomość</button>'+f("finish",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Sprawdziłem rzeczywisty wynik</label>'+''.join(b(t,primary=(v=="SENT"),name="outcome",value=v) for v,t in [("SENT","Wysłano"),("NOT_SENT","Na pewno nie wysłano"),("UNCERTAIN","Niepewne")]),event=current["id"],lease=current["lease"])+'</section>')
+            out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>'+esc(current["project"]+" / "+current["recipient"])+' · '+self.chat(current["url"])+'</p><p>Sprawdź, czy rozmowa nadal jest gotowa. Skopiuj wiadomość, wklej i wyślij samodzielnie. Nie wysyłaj ponownie, jeśli wynik jest niepewny. W razie pauzy nie wysyłaj nowej wiadomości.</p><textarea id="message" readonly>'+esc(self.q.render_prompt(json.loads(current["body"])))+'</textarea><button type="button" id="copy">Kopiuj wiadomość</button>'+f("finish",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Deklaracja operatora: sprawdziłem wynik ręcznej czynności (nie jest to niezależny dowód odbioru ani końca tury)</label>'+''.join(b(t,primary=(v=="SENT"),name="outcome",value=v) for v,t in [("SENT","Wysłano"),("NOT_SENT","Na pewno nie wysłano"),("UNCERTAIN","Niepewne")]),event=current["id"],lease=current["lease"])+'</section>')
         out.append('<section><h2>2. Kolejka i rekoncyliacja</h2><div class="scroll"><table><thead><tr><th>Zdarzenie / typ</th><th>Odbiorca</th><th>Stan</th><th>Operacja</th></tr></thead><tbody>')
         active = [e for e in reversed(events) if e["state"] not in ("DELIVERED","RECORDED")]
         visible = active + [e for e in events if e["state"] in ("DELIVERED","RECORDED")][:30]
@@ -366,14 +408,12 @@ class Operator:
                         or role is None or guard["active"]>=guard["cap"]
                         or (role is not None and guard["roles"][role]>=budget.LIMITS[role])
                         or body["schema_version"]!=2)
-                op = self.chat(e["url"]) + f("claim", '<label class="check"><input type="checkbox" name="ready" value="yes" required> Agent gotowy</label>'+b("Rezerwuj",True,disabled),event=e["id"])
+                op = self.manual_claim_form(e,disabled=disabled)
             elif e["state"] == "UNCERTAIN":
-                op = self.chat(e["url"]) + f("reconcile",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Sprawdziłem rozmowę</label>'+b("Wysłano",disabled=not paused,name="outcome",value="SENT")+b("Nie wysłano",disabled=not paused,name="outcome",value="NOT_SENT"),event=e["id"])
+                op = self.chat(e["url"]) + f("reconcile",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Deklaracja operatora: sprawdziłem rozmowę</label>'+b("Wysłano",disabled=not paused,name="outcome",value="SENT")+b("Nie wysłano",disabled=not paused,name="outcome",value="NOT_SENT"),event=e["id"])
             elif e["state"] == "BLOCKED":
                 op = '<span class="muted">Wymagana decyzja; brak wysyłki.</span>'
-            from urllib.parse import quote
-            doc = body["document"]
-            link = "https://github.com/"+doc["repository"]+"/blob/"+doc["commit"]+"/"+quote(doc["path"],safe="/")
+            link = self.document_link(body)
             out.append(f'<tr><td><a href="{esc(link)}" target="_blank" rel="noopener noreferrer">{esc(e["id"])}</a><br><span class="muted">{esc(body["type"])}</span></td><td>{esc(e["project"])} / {esc(e["recipient"])}<br><span class="muted">{esc(e["agent_state"])}</span></td><td class="state">{esc(e["state"])}<br><span class="muted">{esc(e["detail"])}</span></td><td>{op}</td></tr>')
         if not visible: out.append('<tr><td colspan="4">Brak zdarzeń. Zarejestruj agentów i źródło projektu.</td></tr>')
         out.append('</tbody></table></div></section><section><h2>3. Projekty i agenci</h2>')
