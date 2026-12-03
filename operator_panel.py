@@ -188,6 +188,22 @@ class Operator:
                 return paused, agents, events, projects, locks, history, guard, assigned
         return paused, agents, events, projects, locks, history
 
+    def prepare_shutdown(self, confirmed):
+        """Stop the existing manual owner for maintenance, without new effects."""
+        with self._runtime_lock:
+            require(not self.stop.is_set(), "runtime stopping")
+            require(not self._fixture_dispatch, "fixture runtime owns its lifecycle")
+            require(confirmed is True, "Potwierdź zatrzymanie panelu.")
+            paused, agents, events, _, _, _, guard, _ = self.snapshot(with_budget=True)
+            require(paused, "Najpierw włącz pauzę globalną.")
+            require(guard["consistent"] and not guard["reservations"]
+                    and all(a["state"] == "IDLE" for a in agents)
+                    and not any(e["state"] in {"DISPATCHING", "UNCERTAIN"} for e in events),
+                    "Najpierw rozlicz aktywne lub niepewne tury.")
+            # Same admission lock as HTTP mutations. The owning main context
+            # joins its existing worker before releasing the OS home lock.
+            self.stop.set()
+
     def action(self, f):
         with self._runtime_lock:
             require(not self.stop.is_set(),"runtime stopping")
@@ -287,7 +303,10 @@ class Operator:
         out.append('<p class="muted">Runtime: '+esc(self.runtime_status())+' · live admission zamknięte.</p>')
         if message:
             out.append('<p role="status" class="alert">'+esc(message)+'</p>')
-        out.append('<p class="muted">Pauza blokuje nowe rezerwacje, nie cofa już skopiowanej wiadomości. Wstrzymaj przed rekoncyliacją.</p></section>')
+        out.append('<p class="muted">Pauza blokuje nowe rezerwacje, nie cofa już skopiowanej wiadomości. Wstrzymaj przed rekoncyliacją.</p>')
+        if not self._fixture_dispatch:
+            out.append(f("shutdown", '<label class="check"><input type="checkbox" name="checked" value="yes" required> Potwierdzam zatrzymanie panelu do aktualizacji</label>'+b("Zatrzymaj panel",disabled=not paused)))
+        out.append('</section>')
         # This is the operator's existing database, not the legacy CLI home.
         # These forms never send or authorize browser automation.
         check=lambda label:'<label class="check"><input type="checkbox" name="checked" value="yes" required> '+esc(label)+'</label>'
@@ -422,6 +441,15 @@ def make_server(operator, port=PORT):
                 require(all(len(v)==1 for v in fields.values()),"Duplicate field")
                 f = {k:v[0] for k,v in fields.items()}
                 if not secrets.compare_digest(f.get("csrf",""), operator.csrf): return self.respond(403,"Forbidden")
+                if f.get("action") == "shutdown":
+                    operator.prepare_shutdown(f.get("checked") == "yes")
+                    # The handler is not the serve_forever thread. Always
+                    # stop even if the client disconnects after acceptance.
+                    try:
+                        self.respond(200, "Zatrzymywanie panelu. Przed aktualizacją sprawdź zakończenie procesu.")
+                    finally:
+                        self.server.shutdown()
+                    return
                 operator.action(f)
                 return self.respond(200, operator.render("Operacja wykonana."))
             except ValueError as exc:

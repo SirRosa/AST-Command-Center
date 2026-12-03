@@ -204,6 +204,34 @@ class ManualWorkflow(unittest.TestCase):
         with exclusive_home(home):
             pass
 
+    def test_shutdown_requires_pause_confirmation_and_settled_turn(self):
+        self.assertIn("Zatrzymaj panel", self.get())
+        self.post("shutdown", 400, checked="no")
+        self.assertFalse(self.op.stop.is_set())
+        self.post("pause", value="0")
+        self.post("shutdown", 400, checked="yes")
+        self.op.q.ingest(event("maint", "C", "W", "maint-turn"), REPO)
+        self.claim("maint")
+        self.post("pause", value="1")
+        self.post("shutdown", 400, checked="yes")
+        self.assertFalse(self.op.stop.is_set())
+        self.finish("maint", "NOT_SENT")
+        # Authentication and explicit confirmation still apply.
+        bad = Request(self.url+"/", data=urlencode({"action":"shutdown",
+            "csrf":"bad", "checked":"yes"}).encode(), headers={"Origin":self.url})
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(bad, timeout=5)
+        self.assertEqual(403, ctx.exception.code)
+        self.assertFalse(self.op.stop.is_set())
+        self.assertIn("Zatrzymywanie panelu", self.post("shutdown", checked="yes"))
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+        self.assertTrue(self.op.stop.is_set())
+        self.assertTrue(self.op.q.state()["paused"])
+        self.assertEqual("QUEUED", self.state("maint"))
+        with self.assertRaises(ValueError):
+            self.op.action({"action":"pause", "value":"0"})
+
     def test_source_configuration(self):
         self.post("source",project="P",repo=REPO,branch="main",directory="events")
         self.assertTrue((Path(self.temp.name)/"source-P"/".git").exists())

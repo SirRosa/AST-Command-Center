@@ -1,7 +1,7 @@
 # AST Command Center — panel ręczny (CC-B)
 
 ## Start (Windows / Python 3.11 + Git)
-Po integracji i aktualizacji wyznaczonego checkoutu dwuklik `Start-Command-Center.cmd`. Otwiera lokalny panel http://127.0.0.1:8876/ i jedno okno serwera. Nie używa rozszerzenia, klucza parowania ani API ChatGPT. Alternatywnie `py -3.11 operator_panel.py`, potem otwórz powyższy adres. Nie uruchamiaj drugiego panelu na tej samej bazie ani CLI/serwera dispatcher na niej. Zatrzymanie: Ctrl+C w oknie serwera. Nie uruchamiaj starego POC; port 8765 jest zarezerwowany.
+Po integracji i aktualizacji wyznaczonego checkoutu dwuklik `Start-Command-Center.cmd`. Otwiera lokalny panel http://127.0.0.1:8876/ i jedno okno serwera. Nie używa rozszerzenia, klucza parowania ani API ChatGPT. Alternatywnie `py -3.11 operator_panel.py`, potem otwórz powyższy adres. Nie uruchamiaj drugiego panelu na tej samej bazie ani CLI/serwera dispatcher na niej. Zatrzymanie: Ctrl+C w oknie serwera lub w aktualnym panelu ręcznym, po włączeniu PAUSED i rozliczeniu aktywnych/niepewnych tur, formularz „Zatrzymaj panel”. Formularz używa tych samych zabezpieczeń Origin/Host/CSRF; nie zmienia uprawnień, nie uruchamia aktualizacji i nie dotyka Chrome. Odpowiedź HTTP potwierdza rozpoczęcie zamykania, nie zakończenie procesu; przed podmianą kodu sprawdź wyjście procesu i zwolnienie blokady home. Nie uruchamiaj starego POC; port 8765 jest zarezerwowany.
 
 Stan domyślnie: PAUSED. Dane lokalne: `%LOCALAPPDATA%/AST-Command-Center/operator/` (osobne od POC). Nie udostępniaj bazy, URL rozmów ani operator.json. Panel jest przeznaczony dla lokalnego, zaufanego użytkownika Windows; nie wystawiaj portu w sieci ani przez tunel. Konfiguracja pozostaje lokalna. Nie uruchamiaj testów na bazie produkcyjnej.
 
