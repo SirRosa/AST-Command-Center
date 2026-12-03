@@ -1,0 +1,29 @@
+name: CC-D2 CC-OPERATOR-01 independent acceptance
+on:
+  push:
+    branches: [work/cc-d2-transport-verification]
+    paths:
+      - .github/workflows/cc-d2-operator01-acceptance.yml
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9290d42a4c6f631e34e59b40706917c5f3be2dff
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exact candidate O1–O5 only
+        shell: bash
+        run: |
+          echo "TESTED_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "9290d42a4c6f631e34e59b40706917c5f3be2dff"
+          test -z "$(git status --porcelain)"
+          python -B -m unittest -v test_operator_panel.Operator01
+          test -z "$(git status --porcelain)"
+          echo "ISOLATED_OPERATOR01_ONLY"
