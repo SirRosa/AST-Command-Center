@@ -1,0 +1,25 @@
+name: CC-READY-INITIAL-01 focused fixture
+on:
+  push:
+    branches: [work/cc-a3-transport-poc]
+    paths:
+      - 'tests/fixtures/cc-ready-initial-01/**'
+      - '.github/workflows/cc-ready-initial-01.yml'
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify tested SHA and I1-I4 only
+        run: |
+          echo "TESTED_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          PYTHONPATH="$PWD:$PWD/tests/fixtures/cc-ready-queue-01" python -B tests/fixtures/cc-ready-initial-01/test_initial_fixture.py -v
