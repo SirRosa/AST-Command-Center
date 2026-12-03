@@ -294,3 +294,23 @@ test("concurrent claim only returns one exact input binding",async()=>{
  assert.deepEqual(results.map(x=>x.status).sort(),["INPUT_BOUND","UNKNOWN"]);
  c.close();
 });
+
+test("expired unclaimed owner record requires explicit durable no-effect retirement",async()=>{
+ const f=ownerFixture(),c=await ownerBegin(f);
+ f.s.now+=900001;
+ f.phase("RESERVED");
+ assert.equal(await c.retire(TICKET,OWNED),false);
+ f.phase("RECONCILED_NO_EFFECT",{grant_current:false});
+ assert.equal(await c.retire(TICKET,OWNED),true);
+ assert.deepEqual(await c.begin(TICKET,OWNED),{status:"UNKNOWN"});
+ c.close();
+});
+test("hung owner source is aborted and cannot read browser document",async()=>{
+ const f=ownerFixture();let aborted=false;
+ const c=f.make((ticket,phase,signal)=>new Promise(resolve=>{
+  signal.addEventListener("abort",()=>{aborted=true;resolve(null);},{once:true});
+ }));
+ assert.deepEqual(await c.begin(TICKET,OWNED),{status:"UNKNOWN"});
+ assert.equal(aborted,true);assert.equal(f.s.targets.length,0);
+ c.close();
+});

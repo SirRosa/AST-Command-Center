@@ -13,6 +13,8 @@ on:
       - 'transports/mv3_passive/test_stage_v017.py'
       - 'transports/mv3_passive/test_temporary_controller_integration.py'
       - '.github/workflows/cc-a4-v017-candidate.yml'
+  # Explicit final integrated release, rather than a new archive per runtime edit.
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
