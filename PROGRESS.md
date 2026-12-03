@@ -360,3 +360,43 @@ GO tylko jeżeli A6, C2, E1 dostarczą D2 konkretną wspólną kartę dowodów n
 
 ### Bieżący werdykt
 NO_GO / FEASIBILITY_UNPROVEN na podstawie aktualnego kodu i raportów: brak wykazanego aktualnego, autoryzowanego źródła live identity/generation + readiness + niezależny receipt witness + turn-end oraz produkcyjnego połączenia tych źródeł z istniejącym runtime. Brak również aktualnego dowodu uprawnionej gotowej trasy i globalnego slotu dla dokładnej pary. Sam manual panel nie spełnia warunków. Nie twierdzić, że dozwolona ścieżka w ogóle nie istnieje; czterej wykonawcy rozstrzygają jej dostępność tylko w tym przypadku. Jeśli źródła nie są dostępne, zakończyć wspólny przypadek konkretnym NO_GO, bez prac zastępczych i bez wymuszania obejść. Restart osobno: BLOCKED/NOT_RUN w raporcie A6. Żadna próba live, host action ani przekazanie do rozmów nie zostały wykonane przez CC-4. Zapis decyzji nie uruchamia rozmów.
+
+
+## 2026-12-03 — CC-4 DEC-003 / CC-LIVE-FEAS-01 CLOSED_NO_GO
+
+Decyzja użytkownika: synteza czterech końcowych raportów, rozstrzygnięcie wyłącznie dla obecnej instalacji; bez próby wysyłki, restartu, zmian kolejki, nowych uprawnień, obchodzenia ograniczeń i prac pobocznych. DEC-003 zamyka przypadek z DEC-002, nie jest ogólnym zakazem projektu ani dowodem jego niemożliwości.
+
+### Dowody i zakres
+CC-4 odczytał wszystkie cztery wskazane commity, ich delty raportowe, pełną matrycę D2 oraz aktualne HEAD. W chwili odczytu wszystkie cztery piny odpowiadały HEAD swoich gałęzi, main ad461fb291ee605ce0edd25b4c8b1149fa1d1869:
+- A6 2ab537f2a2cfe571203f2b9308f050563ddb065f — tasks/CC-A5-Live-Operation-Gates.md.
+- C2 b2b9d29f3d75440e7a99bc5a71a41e97560932be — tasks/CC-C2-CC4-Single-Delivery-Feasibility.md.
+- E1 196732d797d99b26389df933034eed126a5f8074 — tasks/CC-E-Live-Pilot-State-Contract.md.
+- D2 264658d2b0170ecc5cfea237416248dbf9462ea6 — tasks/CC-D2-Live-Feasibility-Pilot.md.
+
+A6 raportuje istniejący kontroler d537226cfad88a5407093e4db3b31cae8480ac75, śledzoną sesję 10332 PAUSED, niezmienioną bazę 106496 B, on-disk manifest/worker/transport V016 zgodne z pinami INSTALLED. D2 niezależnie odczytał działającą sesję startową 10332 i logi CI 47037662975: 113/113 Python, 21/21 Node, 154/154 Windows; nie odzyskał starszych wyjść lokalnych i nie potwierdził obecnego HTTP, wyłączności wszystkich procesów ani kolejki. HTTP 200 dotyczył starszego 23352663. CC-4 nie mierzył hosta. Brak dowodu V017 w załadowanej przeglądarce, aktualnego grantu i live scope; V016 na dysku nie jest dowodem wersji załadowanej.
+
+CC-4 bezpośrednio odczytał na d537226c operator_panel.py (blob 1531e8742255492956661b1cd4e690be500d0ef6, linie 39–83/126), agent_monitor.py (16f140fdedf4233d5eade3f356f198d90d11a437, linie 151–167/425), cc_shared_transport.py (48bd4b02429f500f98c60cd5674e30a97120c664, linie 22/81–106), cc_receipt_source.py (b3b63955b2bbc9d35e746217fd48fcf5b32c90ff, linie 109–121/179/204–208/320–323), transports/mv3_passive/run_samewindow.py (9294e1e9408aecfdbfac52a6d1bae8a0165c751f, linie 16–22) i transport.js (5201bdd66f0cbb7c6abcf6f909fee66bf0d9df28, linie 5–11/26–35). Wspólny runtime MANUAL_ONLY; automatyczny adapter i turn-end tylko fixture; receipt wymaga rzeczywistego niezależnego dostawcy. Kod V016 ogranicza stały zakres CC-SAMEWINDOW-AB-V016 do historycznych zdarzeń i korelacji; A6 raportuje istniejący ledger i dawne zdarzenia na baacdd3f. Nie ma świeżego scope dla nowego przypadku. Nie czyścić ledger, nie wykorzystywać historycznego pending hop, nie traktować izolowanej bazy jako nowej autoryzacji lub globalnego budżetu.
+
+### Matryca końcowa — ten jeden przypadek
+| ID | Status | Konkretny brak |
+|---|---|---|
+| M0 | CURRENT_PATH_NOT_ESTABLISHED / NO_GO | Żadna aktualnie dostępna i dozwolona ścieżka dla nowej pojedynczej dostawy w tym samym zakresie nie została wykazana. Brak zweryfikowanego loaded payload, świeżego zakresu, rzeczywistego grantu i dostępności normalnej operacji; wspólny adapter fixture-only, V016 zakres historyczny. |
+| M1 | UNKNOWN / NOT_RUN | Brak niezależnie potwierdzonego bindingu dwóch konkretnych rozmów, aktualnego dokumentu/generacji lub prawidłowego finite session binding; samo lokalne mapowanie URL nie wystarcza. |
+| M2 | UNKNOWN / NOT_RUN | Brak aktualnego pozytywnego niezależnego READY dla dokładnego odbiorcy i potwierdzenia braku ograniczenia usługi, także na granicy efektu. ARMABLE/IDLE/brak Stop nie wystarczają. |
+| M3 | NOT_RUN | Nie wykonano nowej, jednorazowej autoryzowanej akcji; brak M0–M2. |
+| M4 | SOURCE_UNAVAILABLE_IN_EVIDENCE / NOT_RUN | Brak dostępnego niezależnego live witness pochodzenia i faktycznego wejścia, przypiętego do aktualnej rezerwacji/generacji/korelacji. ACK i kliknięcie nie wystarczają. |
+| M5 | SOURCE_UNAVAILABLE_IN_EVIDENCE / NOT_RUN | Brak niezależnego źródła rzeczywistego końca dokładnej tury; logical release nie wystarcza. |
+| M6 | NOT_RUN | Brak wykazanego konkretnego globalnego slotu w ramach 6 oraz spójnego rozliczenia pojedynczej rezerwacji na wybranej ścieżce. Nie zmieniano Queue. |
+| M7 | REVIEW_COMPLETE / NO_GO | D2 niezależnie ocenił dowody i nie ustanowił aktualnej ścieżki; nie ma nowego efektu do odbioru. CC-4 zamyka przypadek, nie przypisuje M7 PASS wykonanemu pilotowi. |
+
+### Trzy odrębne wyniki
+1. HISTORICAL_LIVE_DELIVERY_PASS_SCOPED: T03 (obie strony), P05 (roundtrip), P06 (jedno przekazanie) oraz V016 CONTROL→A i A→B mają historyczne kooperacyjne dowody rzeczywistych dostaw, nie tylko fixture. B→A V016 nie wykonano. Zakres wcześniejszych oryginalnych logów i niezależności zgodnie z raportami C2/D2; nie przenosić ich na obecne zezwolenie, niezależne READY, generację, końcową turę ani obecną Queue.
+2. SUPERVISED_LIVE_NOT_ESTABLISHED: niezależny, rzeczywiście dostępny i właściwie dopuszczony obserwator mógłby potwierdzić stan konkretnego jednorazowego przypadku w ograniczonym trybie nadzorowanym. Nie ma wykazanego takiego obserwatora wraz z aktualną autoryzowaną świeżą ścieżką i slotem; nie jest to gotowa alternatywa dla V016, zgoda na ręczny relay ani sposób wykonania odmówionej operacji. Manual panel PASS_SCOPED_STARTUP nie oznacza nadzorowanego transportu PASS.
+3. AUTONOMOUS_LIVE_NOT_ESTABLISHED: produkcyjna integracja niezależnych źródeł identity/generation, READY, input witness i turn-end nie istnieje w odczytanym kontrolerze; brak dowodów aktualnej automatycznej ścieżki. Nadzorowany ewentualny PASS nie dowodzi autonomii, automatycznego resume ani SELF_HOSTING_FIRST.
+
+Restart odrębnie: RESTART_BLOCKED_OPERATION / NOT_RUN. Odmowa konkretnego kontrolowanego POST przed wykonaniem, brak drugiego startu i dowodu zachowania Queue przez zakończony restart. Nie ponawiać, nie osiągać odmówionego skutku inną drogą. Restart nie jest przyczyną NO_GO M0–M7.
+
+### Jeden mierzalny warunek ponownego otwarcia
+D2 zatwierdza jedną przypiętą kartę gotowości **PRECHECK PASS 6/6** dla tego samego, świeżego, jednorazowego przypadku i faktycznie dostępnego wykonawcy: (1) aktualna dozwolona ścieżka z potwierdzoną wersją i zakresem; (2) niezależny binding obu testowych rozmów; (3) dostępne niezależne źródło pozytywnego READY, z obowiązkiem świeżego odczytu przed efektem; (4) dostępne niezależne źródło dokładnego receipt; (5) dostępne niezależne źródło dokładnego turn-end; (6) potwierdzony globalny slot i plan jednorazowej rezerwacji/rozliczenia zgodny z istniejącą Queue. Każda pozycja musi wskazywać rzeczywisty dostępny mechanizm i dowód jego dostępności w tym samym scope; nie sama obietnica, fixture, nowa flaga, CI czy historyczny PASS. Karta oznacza warunek rozpatrzenia ponownego otwarcia, nie uprawnienie do wysyłki; faktyczne M3–M6 po efekcie nadal wymagają osobnego dowodu. Nie wymagać przyszłego receipt ani końca tury przed wysyłką. Bez tej karty nie powtarzać audytu, nie zlecać prac zastępczych ani kolejnych prób. Nie ustanawiać nowych uprawnień w ramach niniejszej decyzji.
+
+**FINAL: CC-LIVE-FEAS-01 CLOSED_NO_GO / CURRENT_PATH_NOT_ESTABLISHED / FEASIBILITY_UNPROVEN.** Cztery przydziały DEC-002 zamknięte dla tego przypadku; nie uruchamiać ich ponownie bez powyższego mierzalnego warunku. Nie jest to dowód niemożliwości wszelkich przyszłych ścieżek. CC-4 wykonał tylko odczyt GitHub i zapis ledger; bez hosta, wysyłki, restartu, CI, mutacji kolejki, nadawania uprawnień, zmiany gałęzi wykonawców lub aktywacji rozmów.
