@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "pilot": "CC-COOP-REPORT-01",
+  "epoch": "COOP-0312-P01",
+  "recipient": "CC-E1",
+  "binding_ref": "binding-f5c2b1f1b9db7e1ccb224c7ea21dac65",
+  "address_digest": {
+    "algorithm": "SHA-256",
+    "encoding": "UTF-8",
+    "value": "a2b17383697df5f5ebebea6ad6215f2e83f6f324d0f8fbae37b45b654e43c212"
+  },
+  "folder": "pilot/cc-coop-report-01/status/CC-E1/",
+  "task_id": "COOP-E1-0312-P01",
+  "correlation": "COOP-E1-0312-P01-T1",
+  "confirmation": {
+    "status": "CONFIRMED_COOPERATIVE",
+    "source": "Clementine confirmation relayed in private test conversation",
+    "basis": "Exact current conversation address and recipient mapping supplied as verified against private history and Chrome link; D2 computed digest from the exact supplied address, without retrieving private history or browser contents.",
+    "scope": "Cooperative binding for this pilot only; not independent platform identity, input, delivery, cryptographic conversation identity or per-folder ACL.",
+    "private_mapping": "Retained only in the existing private test conversation; not published."
+  },
+  "decision": "bea6dc82cea823356877f20bcc18ef53086cb25e",
+  "stage": "PREP",
+  "ready": "NOT_OBSERVED",
+  "task_delivery": "NOT_RUN"
+}
