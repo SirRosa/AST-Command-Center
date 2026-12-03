@@ -1,5 +1,7 @@
 # CC — SELF_HOSTING_FIRST: samodzielny rozwój Command Center (2026-12-02)
 
+**Aktualizacja nadrzędna (2026-12-03):** [CC-Deployment-First.md](CC-Deployment-First.md) znosi wcześniejsze organizacyjne wstrzymanie wdrożenia i dodatkowe zgody Dyrygenta. A5 ma natychmiast realizować normalne, dozwolone działania wdrożeniowe w ramach mandatu. NOT_RUN jest statusem dowodowym, nie zakazem. Nie ponawiać ani nie obchodzić rzeczywistych odmów, zachować faktyczne uprawnienia, warunki gotowości i zabezpieczenia. Starsze piny i statusy niżej są historią, nie bieżącą bramką organizacyjną.
+
 ## Decyzja użytkownika / cel nadrzędny
 Pierwsze rzeczywiste zastosowanie Command Center to rozwój samego Command Center. Zasadniczym kryterium odbioru fundamentów jest ustanie potrzeby ręcznego przekazywania wiadomości i wpisywania „Kontynuuj” przez użytkownika podczas zwykłej pracy A5 oraz Dyrygenta. Nie czekać na ukończenie wszystkich docelowych funkcji produktu, aby rozpocząć ograniczony pilotaż CC na samym CC. FOUNDATION_FIRST i SELF_HOSTING_FIRST, nie PWG. Bramka samodzielnego wdrażania/aktualizacji z README nadal obowiązuje.
 
