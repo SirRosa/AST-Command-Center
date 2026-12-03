@@ -13,17 +13,15 @@ import re
 import sqlite3
 import subprocess
 import time
-from pathlib import Path
 
 import command_center as cc
 from agent_monitor import Target, Observation
 from cc_shared_transport import ReceiptExpectation, FixtureReceipt
 from cc_requests import checkpoint_body
-from generation_ingress import canonical, digest, managed, regular_blob, source_digest, unique_pairs
+from generation_ingress import digest, managed, regular_blob, source_digest, unique_pairs
 from turn_budget import active, cap, FIXTURE_ROUTE
 
 _DIRECTORY = re.compile(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*")
-_SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
 def sha256(text):
@@ -86,6 +84,8 @@ class InputWitness:
     prompt_sha256: str = field(repr=False)
     observed_at: float
     receipt_commit: str
+    observed_transport_input: bool = False
+    manual_relay: bool = True
 
 
 @dataclass(frozen=True)
@@ -204,7 +204,10 @@ class ReceiptSource:
         if not callable(self.generation_reader):
             return False
         started=self.clock()
-        g=self.generation_reader(target)
+        try:
+            g=self.generation_reader(target)
+        except Exception:
+            return False
         return (type(g) is LocalGeneration and g.target==target
                 and g.reservation_id==reservation_id and g.generation==generation
                 and self._fresh(g.observed_at,started))
@@ -242,8 +245,8 @@ class ReceiptSource:
             path=self.directory+"/"+e["event_id"]+".json"
             require(not self._history(ctx,path)
                     and not cc.git(ctx[0],"ls-tree",ctx[5],"--",path),"RECEIPT_ALREADY_EXISTS")
-            require(self._snapshot(target,e["event_id"],claim["lease"],generation)==snap
-                    and self._generation(target,rid,generation),"ATTEMPT_CHANGED")
+            require(self._generation(target,rid,generation)
+                    and self._snapshot(target,e["event_id"],claim["lease"],generation)==snap,"ATTEMPT_CHANGED")
             return AttemptPin(target,generation,e["event_id"],e["correlation_id"],e["task_id"],
                 claim["lease"],prompt_digest,rid,seq,body_digest,source_event["event_id"],
                 digest(source_event),source_digest(s),ctx[5],blob,path,self.clock())
@@ -316,14 +319,18 @@ class ReceiptSource:
             # metadata, Git proof, lease or requested generation to echo.
             if not callable(self.witness_reader):
                 return unknown("INDEPENDENT_INPUT_SOURCE_UNAVAILABLE")
-            witness=self.witness_reader(pin.event_id)
+            try:
+                witness=self.witness_reader(pin.event_id)
+            except Exception:
+                return unknown("INDEPENDENT_INPUT_SOURCE_UNAVAILABLE")
             if (type(witness) is not InputWitness or witness.receipt_commit!=commit
+                    or witness.observed_transport_input is not True or witness.manual_relay is not False
                     or any(getattr(witness,k)!=getattr(expected,k) for k in
                         ("target","generation","event_id","correlation_id","lease","prompt_sha256"))
                     or not self._fresh(witness.observed_at,expected.authorized_at)):
                 return unknown("INDEPENDENT_INPUT_UNVERIFIED")
-            require(self._same(pin,self._snapshot(pin.target,pin.event_id,pin.lease,pin.generation,after=True))
-                    and self._generation(pin.target,pin.reservation_id,pin.generation)
+            require(self._generation(pin.target,pin.reservation_id,pin.generation)
+                    and self._same(pin,self._snapshot(pin.target,pin.event_id,pin.lease,pin.generation,after=True))
                     and self._fresh(witness.observed_at,expected.authorized_at),"ATTEMPT_CHANGED")
             return ReceiptReview("RECEIPT_VERIFIED","EXACT_INDEPENDENT_INPUT",True,commit,witness.observed_at)
         except (ValueError,TypeError,KeyError,AttributeError,OSError,sqlite3.Error,
@@ -332,7 +339,8 @@ class ReceiptSource:
 
     def fixture_receipt(self, pin, expected):
         """Existing synchronous adapter interface. Never return proof for live."""
-        if type(pin) is not AttemptPin or not FIXTURE_ROUTE.fullmatch(pin.target.url):
+        if (type(pin) is not AttemptPin or type(pin.target) is not Target
+                or not isinstance(pin.target.url,str) or not FIXTURE_ROUTE.fullmatch(pin.target.url)):
             return None
         r=self.review(pin,expected)
         if r.status!="RECEIPT_VERIFIED":

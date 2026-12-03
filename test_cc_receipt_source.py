@@ -1,6 +1,5 @@
 """New receipt source only: real disposable Git objects and Queue, no browser."""
 from dataclasses import replace
-import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -84,7 +83,7 @@ class ReceiptTests(unittest.TestCase):
         body=self.body(p);body.update(changes)
         commit=self.publish(p.receipt_path,body)
         self.witnesses[p.event_id]=InputWitness(x.target,x.generation,x.event_id,x.correlation_id,
-            x.lease,x.prompt_sha256,time.monotonic(),commit)
+            x.lease,x.prompt_sha256,time.monotonic(),commit,True,False)
         return commit
 
     def test_exact_receipt_and_adapter_bridge_no_queue_mutation(self):
@@ -143,6 +142,40 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(self.q.turn_budget_status()["active"],1)
         self.q.reconcile(p.event_id,"SENT")  # explicit test controller, not receipt source
         self.assertEqual(self.reader.review(p,x).status,"UNKNOWN")
+
+    def test_stale_independent_observation_and_manual_relay_rejected(self):
+        p,x=self.prepare();self.record(p,x)
+        w=self.witnesses[p.event_id]
+        for bad in (replace(w,observed_at=x.authorized_at-1),
+                    replace(w,observed_at=time.monotonic()-60),
+                    replace(w,observed_transport_input=False),
+                    replace(w,manual_relay=True)):
+            self.witnesses[p.event_id]=bad
+            r=self.reader.review(p,x)
+            self.assertEqual((r.status,r.cooperative_match),("UNKNOWN",True))
+
+    def test_independent_source_failure_is_unknown(self):
+        p,x=self.prepare();self.record(p,x)
+        def unavailable(*args):
+            raise RuntimeError("fixture source unavailable")
+        reader=ReceiptSource(self.q,self.sources,witness_reader=unavailable)
+        r=reader.review(p,x)
+        self.assertEqual((r.status,r.cooperative_match,r.reason),
+                         ("UNKNOWN",True,"INDEPENDENT_INPUT_SOURCE_UNAVAILABLE"))
+        reader=ReceiptSource(self.q,self.sources,generation_reader=unavailable)
+        self.assertIsNone(reader.prepare(self.job,self.obs()))
+
+    def test_real_route_without_independent_generation_source_is_unknown(self):
+        with tempfile.TemporaryDirectory() as td:
+            q=cc.Queue(Path(td)/"q.db",reference_format="plain")
+            target=Target(P,"W","https://chatgpt.com/c/00000000-0000-0000-0000-000000000001")
+            q.register(P,"W",target.url);q.register(P,"C",C,True)
+            q.set_turn_role(P,"W","executor");q.set_turn_role(P,"C","conductor")
+            q.enable_turn_budget(6);q.pause(False);q.ingest(self.e,REPO)
+            job=q.claim(False,available={target.url},event_id="task")
+            self.assertIsNotNone(job)  # local claim only, no browser/transport
+            obs=Observation(target,"READY",time.monotonic(),"unknown",True,True,True,True)
+            self.assertIsNone(ReceiptSource(q,self.sources).prepare(job,obs))
 
     def test_local_resume_uses_pinned_checkpoint_not_public_local_event(self):
         self.q.finish("task",self.job["lease"],"SENT")
