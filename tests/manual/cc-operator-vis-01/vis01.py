@@ -162,7 +162,8 @@ def serve(op, make_server, snapshot, isolated):
     before_digest = digest(before)
     stop = threading.Event()
     lock = threading.RLock()
-    counts = {"root_attempts": 0, "root_200": 0, "post_attempts": 0}
+    counts = {"root_attempts": 0, "root_200": 0, "after_get_checked": 0,
+              "post_attempts": 0}
     violations = []
 
     def violation(reason):
@@ -207,11 +208,14 @@ def serve(op, make_server, snapshot, isolated):
                     try:
                         # Call the exact candidate's root GET and render.
                         super().do_GET()
-                        unchanged = snapshot() == before and isolated()
+                        after_get = snapshot()
+                        unchanged = after_get == before and isolated()
                         if not unchanged:
                             violation("fixture state changed after GET")
+                        with lock:
+                            counts["after_get_checked"] += 1
                         evidence("AFTER_GET", unchanged=unchanged,
-                                 sha256=digest(snapshot()))
+                                 sha256=digest(after_get))
                     except Exception:
                         violation("root GET failed")
                         raise
@@ -243,6 +247,11 @@ def serve(op, make_server, snapshot, isolated):
                 return super().send_error(code, message, explain)
 
         server.RequestHandlerClass = ReadOnly
+
+        def request_error(request, client_address):
+            violation("unexpected request handler failure")
+
+        server.handle_error = request_error
         # Defense in depth: no effect methods may be called after fixture seed.
         with ExitStack() as stack:
             for name in (
@@ -274,6 +283,8 @@ def serve(op, make_server, snapshot, isolated):
                     server.handle_request()
             except KeyboardInterrupt:
                 evidence("OWN_CONSOLE_STOP")
+            except Exception:
+                violation("listener failed")
             finally:
                 # Close and join our own listener/handlers BEFORE final readback.
                 server.server_close()
@@ -284,13 +295,15 @@ def serve(op, make_server, snapshot, isolated):
                 evidence("CLOSED", **counts, unchanged=unchanged,
                          before_sha256=before_digest, after_sha256=digest(after),
                          violations=violations, own_listener_closed=True)
-                if violations:
-                    return 2
-                if counts["root_attempts"] != 1 or counts["root_200"] != 1:
-                    evidence("NOT_RUN", reason="one successful human GET not established")
-                    return 3
-                evidence("HARNESS_PASS_SCOPED", visual="D2_REVIEW_REQUIRED")
-                return 0
+            # Do not return from finally: errors must never be swallowed.
+            if violations:
+                return 2
+            if (counts["root_attempts"] != 1 or counts["root_200"] != 1
+                    or counts["after_get_checked"] != 1):
+                evidence("NOT_RUN", reason="one successful root GET/readback not established")
+                return 3
+            evidence("HARNESS_PASS_SCOPED", human_and_visual="D2_REVIEW_REQUIRED")
+            return 0
 
 
 def main():
