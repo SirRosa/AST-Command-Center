@@ -1,0 +1,11 @@
+{
+  "receipt_id": "RECEIPT-CC-E1-COOP-0312-P01-T1-302A18B1",
+  "recipient": "CC-E1",
+  "binding_ref": "binding-f5c2b1f1b9db7e1ccb224c7ea21dac65",
+  "epoch": "COOP-0312-P01",
+  "task_id": "COOP-E1-0312-P01",
+  "correlation": "COOP-E1-0312-P01-T1",
+  "status": "ODEBRANE",
+  "challenge_sha256": "b03b0b9a1c542cd629c6b116fae6f519ed7a13e948022bf56d3b59204f3a24d1",
+  "route": "MANUAL_RELAY"
+}
