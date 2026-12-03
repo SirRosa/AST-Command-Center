@@ -1,0 +1,28 @@
+name: CC-C2 receipt source focused
+on:
+  push:
+    branches: [work/cc-c2-mv3-integration]
+    paths: [cc_receipt_source.py, test_cc_receipt_source.py, .github/workflows/cc-c2-receipt.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 42fcb5ffc03791d6a61c3566625ebe012113d20d
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exact candidate receipt source regression
+        shell: bash
+        run: |
+          cd candidate
+          echo "A5_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "42fcb5ffc03791d6a61c3566625ebe012113d20d"
+          cp ../cc_receipt_source.py ../test_cc_receipt_source.py .
+          python -B -m unittest -v test_cc_receipt_source
