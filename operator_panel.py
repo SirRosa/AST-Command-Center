@@ -37,7 +37,7 @@ def esc(value):
 
 class Operator:
     def __init__(self, home, fixture=False, *, fixture_adapter=None, fixture_sources=None,
-                 fixture_turn_end=None, fixture_lifecycle_clear=None):
+                 fixture_turn_end=None, fixture_lifecycle_clear=None, recipient_preview=None):
         # Internal disposable-fixture injection only. No CLI, HTTP or
         # persisted setting enables external execution. Live stays closed.
         injected=any(x is not None for x in (fixture_adapter,fixture_sources,fixture_turn_end,fixture_lifecycle_clear))
@@ -52,7 +52,15 @@ class Operator:
                         {"observe_fixture","bind_fixture","invoke_fixture","witness_fixture"})
                     and all(callable(v) for v in fixture_sources.values()),
                     "exact fixture source set required")
+        # Explicit test-only dependency; never read it from config, HTTP or CLI.
         self.home = Path(home)
+        if recipient_preview is not None:
+            from recipient_preview import FixturePreview
+            require(fixture is True and not injected and type(recipient_preview) is FixturePreview,
+                    "recipient preview requires an isolated manual fixture")
+            require(not self.home.exists() or (self.home.is_dir() and not any(self.home.iterdir())),
+                    "recipient preview requires a fresh fixture home")
+        self._recipient_preview = recipient_preview
         self.home.mkdir(parents=True, exist_ok=True)
         self.fixture = fixture
         self.q = Queue(self.home / "operator-queue.sqlite3")
@@ -306,6 +314,25 @@ class Operator:
         doc = body["document"]
         return "https://github.com/"+doc["repository"]+"/blob/"+doc["commit"]+"/"+quote(doc["path"],safe="/")
 
+    def render_recipient_preview(self):
+        if not self.fixture or self._fixture_dispatch or self._recipient_preview is None:
+            return ""
+        from recipient_preview import project
+        data = self._recipient_preview
+        view = project(data)
+        out = ['<section id="recipient-preview"><h2>Deklaracja odbiorcy (dane testowe)</h2>',
+               '<p class="muted">Odrębne od deklaracji operatora. Wyłącznie lokalne fixture; nie jest to dowód dostawy, gotowości ani końca tury.</p>',
+               '<p>Zadanie: '+esc(data.task_id)+' · Odbiorca: '+esc(data.recipient)+'</p>',
+               '<p>Odbiór: <strong>'+esc(view.receipt)+'</strong> — deklaracja odbiorcy</p>',
+               '<p>Stan końcowy: <strong>'+esc(view.terminal)+'</strong></p>']
+        if view.result_link:
+            out.append('<p><a href="'+esc(view.result_link)+'" target="_blank" rel="noopener noreferrer">Przypięty commit wyniku</a></p>')
+        if view.reason:
+            out.append('<p>Powód: '+esc(view.reason)+'</p>')
+        for error in view.errors:
+            out.append('<p class="alert">Błąd danych: '+esc(error)+'</p>')
+        return "".join(out)+'</section>'
+
     def render(self, message=""):
         paused, agents, events, projects, locks, history, guard, assigned, candidate = self.snapshot(with_budget=True,with_next=True)
         with self.lock:
@@ -391,6 +418,8 @@ class Operator:
             out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>Własność wspólnego runtime fixture. Brak ręcznego przekazywania lub rozliczenia.</p></section>')
         elif current:
             out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>'+esc(current["project"]+" / "+current["recipient"])+' · '+self.chat(current["url"])+'</p><p>Sprawdź, czy rozmowa nadal jest gotowa. Skopiuj wiadomość, wklej i wyślij samodzielnie. Nie wysyłaj ponownie, jeśli wynik jest niepewny. W razie pauzy nie wysyłaj nowej wiadomości.</p><textarea id="message" readonly>'+esc(self.q.render_prompt(json.loads(current["body"])))+'</textarea><button type="button" id="copy">Kopiuj wiadomość</button>'+f("finish",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Deklaracja operatora: sprawdziłem wynik ręcznej czynności (nie jest to niezależny dowód odbioru ani końca tury)</label>'+''.join(b(t,primary=(v=="SENT"),name="outcome",value=v) for v,t in [("SENT","Wysłano"),("NOT_SENT","Na pewno nie wysłano"),("UNCERTAIN","Niepewne")]),event=current["id"],lease=current["lease"])+'</section>')
+        if self._recipient_preview is not None:
+            out.append(self.render_recipient_preview())
         out.append('<section><h2>2. Kolejka i rekoncyliacja</h2><div class="scroll"><table><thead><tr><th>Zdarzenie / typ</th><th>Odbiorca</th><th>Stan</th><th>Operacja</th></tr></thead><tbody>')
         active = [e for e in reversed(events) if e["state"] not in ("DELIVERED","RECORDED")]
         visible = active + [e for e in events if e["state"] in ("DELIVERED","RECORDED")][:30]

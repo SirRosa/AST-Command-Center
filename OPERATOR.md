@@ -19,6 +19,9 @@ Stan domyślnie: PAUSED. Dane lokalne: `%LOCALAPPDATA%/AST-Command-Center/operat
 - UNCERTAIN po awarii lub niejasnym wyniku: włącz globalną pauzę, sprawdź rzeczywisty stan rozmowy i użyj odpowiedniego potwierdzenia w wierszu zdarzenia. Nigdy nie ponawiaj „na próbę”. Restart zaczyna w PAUSED i zamienia przerwaną rezerwację w UNCERTAIN. Reconcile SENT zachowuje stan WORKING lub IDLE, jeśli matching release już odebrano.
 - BLOCKED wymaga decyzji operatora/Dyrygenta, nie jest automatycznie dostarczany. W pauzie już zarezerwowane zdarzenie nadal trzeba uczciwie rozliczyć.
 
+## Deklaracja odbiorcy — wyłącznie fixture (DEC-005)
+W odizolowanym teście z jawnym przekazaniem FixturePreview do konstruktora panel pokazuje odrębnie deklarację ODEBRANE i stan końcowy GOTOWE/BLOKER albo UNKNOWN. Dane pochodzą z przypiętych lokalnych plików i zaufanego manifestu testowego; identyczne duplikaty nie tworzą kolejnego statusu, błędy są widoczne. To tylko podgląd: nie potwierdza dostawy, gotowości ani końca tury, nie zmienia kolejki i nie rozlicza deklaracji operatora. Brak włączenia w zwykłym runtime, konfiguracji, CLI lub HTTP. Testy: `python -B -m unittest -v test_operator_panel.RecipientPreviewTests`.
+
 ## Powiadomienia i PWG v3
 W „Powiadomienia WAV” podaj lokalne pełne ścieżki do istniejących krótkich nagrań Clementine (REPORT_READY, BLOCKED, UNCERTAIN); puste pola wyłączają dźwięk. Rdzeń waliduje WAV, deduplikuje odtworzenia i nie zmienia głośności. Odsłuch przez operatora nie jest potwierdzony.
 

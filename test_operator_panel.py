@@ -5,6 +5,9 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from contextlib import ExitStack
+from dataclasses import replace
+from recipient_preview import FixturePreview, Pin, Record, git_blob
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -478,6 +481,189 @@ class Operator01(unittest.TestCase):
         self.assertEqual([],self.sent_logs())
         self.assertEqual(0,self.op.q.turn_budget_status()["active"])
 
+
+
+class RecipientPreviewTests(unittest.TestCase):
+    """DEC-005 A1–A6, pinned local files and synthetic variants only."""
+
+    def setUp(self):
+        # Versioned reference bytes were copied from the exact DEC-005 pins.
+        # Every case gets a fresh local fixture copy, not a real Git checkout.
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root=Path(self.temp.name)
+        source=Path(__file__).parent/"tests"/"fixtures"/"cc-operator-02"
+        local=root/"fixture"
+        local.mkdir()
+        for name in ("manifest.json","receipt.json","result.txt","terminal.json"):
+            (local/name).write_bytes((source/name).read_bytes())
+        manifest=json.loads((local/"manifest.json").read_text(encoding="utf-8"))
+        self.pins=tuple(Pin(x["kind"],x["commit"],x["blob"]) for x in manifest["pins"])
+        self.records=tuple(Record(pin.kind,pin.commit,(local/item["file"]).read_bytes())
+                           for pin,item in zip(self.pins,manifest["pins"]))
+        self.base=FixturePreview(manifest["task_id"],manifest["recipient"],manifest["repository"],
+                                 self.pins,self.records)
+        self.assertEqual(("ae1ba35b17c5a7c10b1da592da556fc709921c86",
+                          "7dd0b87ece88b006b4da5b4b097bdbc88e05d0be",
+                          "0aca70a595912c6b670b0491172e29c2a2a1e71f"),
+                         tuple(p.commit for p in self.pins))
+        self.assertEqual(("692ae9b548c6b0cb44bfc17c16571fedffb65ea8",
+                          "87523dd7a0632907d61799465827c3f08825fa47",
+                          "ebcf7380b19d0424ab413f2eb51020e92eba6dee"),
+                         tuple(p.blob for p in self.pins))
+        self.assertEqual(tuple(p.blob for p in self.pins),
+                         tuple(git_blob(r.content) for r in self.records))
+        self.case=0
+
+    def variant(self, kind, value):
+        """A separately pinned synthetic record, not a rewritten historic pin."""
+        i=("receipt","result","terminal").index(kind)
+        content=value if isinstance(value,bytes) else json.dumps(value).encode("utf-8")
+        commit=("def"[i])*40
+        record=Record(kind,commit,content)
+        pins=list(self.pins)
+        pins[i]=Pin(kind,commit,git_blob(content))
+        records=list(self.records)
+        records[i]=record
+        return replace(self.base,pins=tuple(pins),records=tuple(records))
+
+    def card(self, fixture, receipt, terminal, *, error=False):
+        self.case+=1
+        home=Path(self.temp.name)/("home-"+str(self.case))
+        self.assertFalse(home.exists())
+        self.op=Operator(home,fixture=True,recipient_preview=fixture)
+        q=self.op.q
+        # A nonempty isolated Queue with an actual fixture lease and budget;
+        # reading declarations must not touch these unrelated operator states.
+        q.register("P","C","http://127.0.0.1:12345/fixture/c",True)
+        q.register("P","W","http://127.0.0.1:12345/fixture/w",True)
+        q.set_turn_role("P","C","conductor")
+        q.set_turn_role("P","W","executor")
+        q.enable_turn_budget(1)
+        q.ingest(event("fixture-one","C","W","fixture-turn"),REPO)
+        q.ingest(event("fixture-two","W","C","fixture-next"),REPO)
+        q.pause(False)
+        self.assertIsNotNone(q.claim(fixture=True,event_id="fixture-one",
+                                    available={"http://127.0.0.1:12345/fixture/w"}))
+        self.assertEqual(home/"operator-queue.sqlite3",q.path)
+        self.assertIsNone(self.op._runtime_thread)
+        self.assertFalse(self.op._fixture_dispatch)
+        self.assertEqual({"sources":[],"voice_files":{}},self.op.config)
+        self.assertFalse(self.op.config_path.exists())
+        self.assertEqual(1,q.turn_budget_status()["active"])
+        before=Operator01.snapshot(self)
+        with ExitStack() as stack:
+            targets=("operator_panel.poll","operator_panel.subprocess.run",
+                     "operator_panel.play_notices","agent_monitor.Monitor.tick",
+                     "webbrowser.open","cc_shared_transport.SharedMV3Adapter.dispatch")
+            # No transport adapter is constructed; forbid every effect path
+            # that the read-only projection must never use.
+            mocks=[stack.enter_context(patch(target,side_effect=AssertionError(target)))
+                   for target in targets[:-1]]
+            for method in ("ingest","claim","finish","reconcile","release_resources",
+                           "confirm_turn_end","pause","reserve_manual_turn"):
+                mocks.append(stack.enter_context(patch.object(q,method,side_effect=AssertionError(method))))
+            mocks.append(stack.enter_context(patch.object(self.op,"poll_all",side_effect=AssertionError("poll"))))
+            mocks.append(stack.enter_context(patch.object(self.op.dispatcher,"tick",side_effect=AssertionError("tick"))))
+            page=self.op.render()
+            self.assertEqual(page,self.op.render())
+            for mocked in mocks:
+                mocked.assert_not_called()
+        self.assertEqual(before,Operator01.snapshot(self))
+        self.assertEqual(1,page.count('<section id="recipient-preview">'))
+        card=page.split('<section id="recipient-preview">',1)[1].split('</section>',1)[0]
+        self.assertIn("Deklaracja odbiorcy (dane testowe)",card)
+        self.assertIn("Odrębne od deklaracji operatora",card)
+        self.assertIn("nie jest to dowód dostawy, gotowości ani końca tury",card)
+        self.assertIn("Odbiór: <strong>"+receipt+"</strong>",card)
+        self.assertIn("Stan końcowy: <strong>"+terminal+"</strong>",card)
+        self.assertEqual(error,"Błąd danych:" in card)
+        self.assertNotIn("<form",card)
+        self.assertNotIn("<button",card)
+        self.assertNotRegex(card,r"\b(?:READY|DELIVERED|VERIFIED)\b")
+        self.assertIn("Deklaracja operatora: sprawdziłem wynik ręcznej czynności",page)
+        return card
+
+    def test_a1_receipt_only(self):
+        card=self.card(replace(self.base,records=self.records[:1]),"ODEBRANE","UNKNOWN")
+        self.assertEqual(1,card.count("<strong>ODEBRANE</strong>"))
+        self.assertNotIn("Przypięty commit wyniku",card)
+        # Constructor-only injection, absent in the normal and uninjected fixture panel.
+        home=Path(self.temp.name)/"ordinary"
+        with self.assertRaises(ValueError):
+            Operator(home,recipient_preview=self.base)
+        self.assertFalse(home.exists())
+        self.assertNotIn('id="recipient-preview"',Operator(home,fixture=True).render())
+        with self.assertRaises(ValueError):
+            Operator(home,fixture=True,recipient_preview=self.base)
+
+    def test_a2_missing_receipt(self):
+        self.card(replace(self.base,records=()),"UNKNOWN","UNKNOWN")
+        self.card(replace(self.base,records=self.records[2:]),"UNKNOWN","UNKNOWN",error=True)
+        self.card(replace(self.base,records=self.records[1:]),"UNKNOWN","UNKNOWN",error=True)
+
+    def test_a3_duplicate(self):
+        receipt,result,terminal=self.records
+        card=self.card(replace(self.base,records=(receipt,receipt,result,terminal,terminal)),
+                       "ODEBRANE","GOTOWE")
+        self.assertEqual(1,card.count("<strong>ODEBRANE</strong>"))
+        self.assertEqual(1,card.count("<strong>GOTOWE</strong>"))
+        self.assertEqual(1,card.count("Przypięty commit wyniku"))
+        conflicting=replace(receipt,content=b"{}")
+        self.card(replace(self.base,records=(receipt,conflicting,result,terminal)),
+                  "UNKNOWN","UNKNOWN",error=True)
+        card=self.card(replace(self.base,records=(receipt,result,terminal,replace(terminal,content=b"{}"))),
+                       "ODEBRANE","UNKNOWN",error=True)
+        self.assertNotIn("Przypięty commit wyniku",card)
+
+    def test_a4_invalid_identity_format_pin_order(self):
+        receipt,result,terminal=self.records
+        good=json.loads(receipt.content)
+        for value in ({**good,"task_id":"WRONG"}, {**good,"recipient":"WRONG"},
+                      b'{"task_id":', b'{"status":"ODEBRANE","status":"ODEBRANE"}'):
+            with self.subTest(value=value):
+                v=self.variant("receipt",value)
+                self.card(replace(v,records=v.records[:1]),"UNKNOWN","UNKNOWN",error=True)
+        for bad in (replace(receipt,commit="0"*40),replace(receipt,content=b"{}")):
+            self.card(replace(self.base,records=(bad,)),"UNKNOWN","UNKNOWN",error=True)
+        wrong_terminal=self.variant("terminal",{**json.loads(terminal.content),"task_id":"WRONG"})
+        self.card(wrong_terminal,"ODEBRANE","UNKNOWN",error=True)
+        wrong_recipient=self.variant("terminal",{**json.loads(terminal.content),"recipient":"WRONG"})
+        self.card(wrong_recipient,"ODEBRANE","UNKNOWN",error=True)
+        self.card(replace(self.base,records=(receipt,result,replace(terminal,commit="0"*40))),
+                  "ODEBRANE","UNKNOWN",error=True)
+        self.card(replace(self.base,records=(receipt,terminal,result)),"ODEBRANE","UNKNOWN",error=True)
+        self.card(replace(self.base,records=(result,receipt,terminal)),"ODEBRANE","UNKNOWN",error=True)
+        self.card(replace(self.base,pins=(self.pins[1],self.pins[0],self.pins[2])),
+                  "UNKNOWN","UNKNOWN",error=True)
+
+    def test_a5_done_and_exact_result(self):
+        receipt,result,terminal=self.records
+        expected="https://github.com/"+self.base.repository+"/commit/"+result.commit
+        card=self.card(self.base,"ODEBRANE","GOTOWE")
+        self.assertIn('href="'+expected+'"',card)
+        for link in ("https://example.invalid/commit/"+result.commit,
+                     "https://github.com/"+self.base.repository+"/commit/"+"0"*40,
+                     expected+"?redirect=other"):
+            v=self.variant("terminal",{**json.loads(terminal.content),"result_commit":link})
+            card=self.card(v,"ODEBRANE","UNKNOWN",error=True)
+            self.assertNotIn("href=",card)
+        self.card(replace(self.base,records=(receipt,terminal)),"ODEBRANE","UNKNOWN",error=True)
+        self.card(replace(self.base,records=(receipt,replace(result,content=b"42\n"),terminal)),
+                  "ODEBRANE","UNKNOWN",error=True)
+
+    def test_a6_blocker(self):
+        reason="Brak fikcyjnego wejścia <script>alert(1)</script>"
+        data={"task_id":self.base.task_id,"status":"BLOKER","reason":reason}
+        v=self.variant("terminal",data)
+        card=self.card(replace(v,records=(v.records[0],v.records[2])),"ODEBRANE","BLOKER")
+        self.assertIn("Brak fikcyjnego wejścia &lt;script&gt;alert(1)&lt;/script&gt;",card)
+        self.assertNotIn("<script>",card)
+        self.assertNotIn("href=",card)
+        for reason in ("","  ",None):
+            bad=self.variant("terminal",{**data,"reason":reason})
+            self.card(replace(bad,records=(bad.records[0],bad.records[2])),
+                      "ODEBRANE","UNKNOWN",error=True)
 
 if __name__=="__main__":
     unittest.main()
