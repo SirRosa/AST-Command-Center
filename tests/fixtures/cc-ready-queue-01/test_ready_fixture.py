@@ -3,7 +3,7 @@ from dataclasses import replace
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 
 from ready_fixture import Fixture, Report, Clock
 from command_center import Queue
@@ -100,6 +100,15 @@ class ReadyQueue01(unittest.TestCase):
         self.assertIsNotNone(self.state(f,"next-one")["lease"])
         self.assertEqual("QUEUED",self.state(f,"next-two")["state"])
         self.assertEqual("DELIVERED",self.state(f,"prior")["state"])
+        # An earlier waiting event subject to retry is not eligible.
+        f,r=self.make()
+        with f.q.db() as c:
+            c.execute("UPDATE events SET retry_after=? WHERE id='next-one'",(f.clock.wall()+60,))
+        f.tick(r)
+        f.clock.advance(15000)
+        self.assertEqual("QUALIFIED",f.tick(r))
+        self.assertEqual([("report-one","next-two","QUALIFIED")],f.recorder.attempts)
+        self.assertEqual("QUEUED",self.state(f,"next-one")["state"])
 
     def test_r2_idempotence_race_reopen(self):
         f,r=self.make()
@@ -118,8 +127,8 @@ class ReadyQueue01(unittest.TestCase):
             return f.tick(r)
         with ThreadPoolExecutor(max_workers=2) as ex:
             futures=[ex.submit(run) for _ in range(2)]
-            for future in futures:
-                future.result(timeout=10)
+            self.assertCountEqual(["QUALIFIED","ALREADY_QUALIFIED"],
+                                  [future.result(timeout=10) for future in futures])
         f.reopen()
         f.clock.advance(1000)
         f.tick(r)
@@ -165,6 +174,12 @@ class ReadyQueue01(unittest.TestCase):
         self.assertEqual([],f.recorder.attempts)
         f,r=self.make()
         f.tick(r)
+        f.tick(replace(r,ready=1))
+        f.clock.advance(15000)
+        self.assertEqual("CONFLICT",f.tick(r))
+        self.assert_queued(f)
+        f,r=self.make()
+        f.tick(r)
         with f.q.db() as c:
             c.execute("UPDATE agents SET url=? WHERE project='P' AND id='W'",
                       ("http://127.0.0.1:12345/fixture/replaced",))
@@ -195,9 +210,9 @@ class ReadyQueue01(unittest.TestCase):
 
     def test_r5_gates_refusal_uncertainty(self):
         for gate in ("unavailable","denied","pause","project","service","resource",
-                     "delivery-cap","no-slot","in-flight","retry"):
+                     "delivery-cap","no-slot","over-capacity","in-flight","retry"):
             with self.subTest(gate=gate):
-                f,r=self.make(resource=gate=="resource")
+                f,r=self.make(resource=gate=="resource",full=gate=="over-capacity")
                 f.tick(r)
                 f.clock.advance(15000)
                 kwargs={}
@@ -211,9 +226,13 @@ class ReadyQueue01(unittest.TestCase):
                     with f.q.db() as c:
                         c.execute("UPDATE events SET retry_after=? WHERE state='QUEUED'",(f.clock.wall()+60,))
                 elif gate=="no-slot":
-                    # Simulate lost exact reservation binding (not another slot).
+                    # Synthetic inconsistent loss of the exact prior slot.
                     with f.q.db() as c:
-                        c.execute("UPDATE cc_turn_reservations SET fixture_generation=NULL WHERE event_id='prior'")
+                        c.execute("DELETE FROM cc_turn_reservations WHERE event_id='prior'")
+                elif gate=="over-capacity":
+                    # A corrupted/unknown capacity snapshot cannot admit a transfer.
+                    with f.q.db() as c:
+                        c.execute("UPDATE settings SET value='5' WHERE key='turn_budget_cap'")
                 elif gate=="resource":
                     # Validly reserve a different fictional resource owner.
                     # Its lock blocks W's later requirement.
@@ -230,6 +249,10 @@ class ReadyQueue01(unittest.TestCase):
                 self.assertEqual(before,self.rows(f))
                 self.assert_queued(f)
                 self.assertEqual([],f.recorder.attempts)
+                if gate=="denied":
+                    self.assertEqual("ALREADY_DENIED",f.tick(r))
+                    self.assert_queued(f)
+                    self.assertEqual([],f.recorder.attempts)
         for outcome in ("REFUSED","UNCERTAIN"):
             f,r=self.make()
             f.tick(r)
@@ -255,6 +278,11 @@ class ReadyQueue01(unittest.TestCase):
         f,r=self.make(full=True,resource=True)
         self.assertEqual(6,f.q.turn_budget_status()["active"])
         self.assertEqual({"conductor":1,"executor":4,"tester":1},f.q.turn_budget_status()["roles"])
+        f.q.ingest(event("foreign-queued","C",sender="W"),REPO)
+        foreign=self.state(f,"foreign-queued")
+        old_prior=self.state(f,"prior")
+        with f.q.db() as c:
+            old_slot=budget.active(c,"P","W")["id"]
         before=self.rows(f)
         self.assertFalse(hasattr(Queue,"tick"))
         # Normal claim cannot transfer an occupied slot; no new runtime seam.
@@ -274,7 +302,8 @@ class ReadyQueue01(unittest.TestCase):
             self.assertEqual(6,budget.status(c)["active"])
             active=budget.active(c,"P","W")
             self.assertEqual("next-one",active["event_id"])
-            self.assertEqual(self.report(f)["reservation_id"],active["id"])
+            self.assertEqual(old_slot,active["id"])
+            self.assertEqual(c.execute("SELECT reservation_id FROM fixture_ready_reports WHERE id='report-one'").fetchone()[0],active["id"])
             self.assertEqual("turn-next-one",c.execute("SELECT correlation FROM resource_locks WHERE resource='fixture-resource'").fetchone()[0])
             self.assertFalse(c.execute("SELECT 1 FROM log WHERE action LIKE '%end-confirmed%'").fetchone())
             self.assertEqual(1,c.execute("SELECT COUNT(*) FROM log WHERE action='fixture-ready-qualified'").fetchone()[0])
@@ -285,10 +314,18 @@ class ReadyQueue01(unittest.TestCase):
                          [x for x in after["agents"] if x[1]!="W"])
         self.assertEqual("QUEUED",self.state(f,"next-two")["state"])
         self.assertEqual(1,len(f.recorder.attempts))
+        self.assertEqual(old_prior,self.state(f,"prior"))
+        self.assertEqual(foreign,self.state(f,"foreign-queued"))
         self.assertEqual(f._path,f.q.path)
         self.assertTrue(f._path.parent.name.startswith("cc-ready-queue-01-"))
         with self.assertRaises(TypeError):
             Fixture(f.q.path)
+        # Another fictional Queue cannot be substituted; no DB open occurs.
+        other,_=self.make()
+        f.q=other.q
+        with patch.object(f.q,"db",side_effect=AssertionError("foreign DB access")) as db:
+            self.assertEqual("ISOLATION",f.tick(r))
+            db.assert_not_called()
 
 
 if __name__=="__main__":

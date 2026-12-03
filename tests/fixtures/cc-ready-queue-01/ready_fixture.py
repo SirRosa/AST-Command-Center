@@ -172,7 +172,17 @@ class Fixture:
         transaction. The fixed recorder logs only after commit; a lost log
         cannot enable replay. An uncertain synthetic result uses Queue.finish.
         """
+        if (type(self.q) is not Queue or self.q.path != self._path
+                or not self._path.is_file()
+                or type(self.clock) is not Clock or type(self.recorder) is not Recorder):
+            return "ISOLATION"
         if not self._format(report):
+            # A malformed reuse of an already observed immutable ID must
+            # not leave the original pending declaration eligible.
+            if type(report) is Report and isinstance(report.report_id,str) and ID.fullmatch(report.report_id):
+                with self.q.db() as c:
+                    c.execute("UPDATE fixture_ready_reports SET state='CONFLICT' WHERE id=? AND state='WAIT'",
+                              (report.report_id,))
             return "INVALID"
         r = report
         fingerprint = hashlib.sha256(json.dumps(asdict(r),sort_keys=True,
@@ -193,7 +203,8 @@ class Fixture:
                         c.execute("UPDATE fixture_ready_reports SET state='CONFLICT' WHERE id=?",(r.report_id,))
                     return "CONFLICT"
                 if existing["state"] != "WAIT":
-                    return existing["state"]
+                    return ("ALREADY_"+existing["state"] if existing["next_event"] is not None
+                            or existing["state"]=="DENIED" else existing["state"])
                 if existing["domain"] != self.clock.domain or now < existing["t0"]:
                     return "CLOCK_UNKNOWN"
             active = self._prior(c,r)
@@ -217,7 +228,12 @@ class Fixture:
                 return "WAIT"
             if now-existing["t0"] < DELAY_MS:
                 return "WAIT"
-            if allowed is not True or available is not True:
+            if allowed is not True:
+                # Explicit denial is terminal for this declaration, even
+                # though no fictitious operation was invoked.
+                c.execute("UPDATE fixture_ready_reports SET state='DENIED' WHERE id=?",(r.report_id,))
+                return "DENIED"
+            if available is not True:
                 return "UNAVAILABLE"
             if max_deliveries is not None:
                 if (type(max_deliveries) is not int or max_deliveries <= 0
