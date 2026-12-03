@@ -1,0 +1,38 @@
+# CC-OPERATOR-02 — independent D2 acceptance
+2026-12-03. **RECIPIENT_STATUS_PREVIEW_OFFLINE_PASS_SCOPED — A1–A6 PASS (6/6).** Authority CC-4 DEC-005, PROGRESS.md at fa9e84363b28caf5f233eb0ba5216901ae232e49. Exact code and tests fafc1390f594c2b446018a691f4a1de9372da1f1, A6 delivery 9c208a55125516b9734151d479de3dea0025673d, base 5f5f3e9408abbd139d20d1a29a3e5da25de058d4. Candidate→delivery ahead 1, behind 0, exactly one documentation addition. No acceptance inferred from later branch heads.
+
+## Exact independent review
+- Base→candidate eight files only: OPERATOR.md, operator_panel.py, recipient_preview.py, test_operator_panel.py and four tests/fixtures/cc-operator-02 files. Pure projection recipient_preview.py blob 8cb3ff7e756622cf6ca399f03234e81db7296540: no Queue, filesystem, network, platform witness or transport API. Trusted manifest pins ordered receipt/result/terminal commits and exact Git blob bytes; records must match pins and expected identity. Duplicate JSON keys, malformed JSON/UTF-8, wrong identity/format/pin/order rejected. Identical records deduplicated; conflicting stage invalidated. Terminal invalidity does not replace valid ODEBRANE. GOTOWE requires earlier pinned nonempty result and exact GitHub result commit URL; BLOKER requires earlier valid receipt and nonblank valid UTF-8 reason. No receipt/terminal state is READY, DELIVERED or VERIFIED.
+- Exact operator_panel.py blob 7673fa55865b25b8cde253e94414ab77af6a0551. Constructor dependency only, requires explicit fixture=True, no injected dispatch, fresh home. Ordinary runtime and uninjected fixture have no new source or section. No config, CLI, HTTP endpoint, writer or poll added. Projection reads supplied in-memory bytes, not local or remote history. HTML escaped; only exact generated result link; no form/button or automatic opening in section. Compared render method to base: byte-for-byte identical after removing the two added lines that append the preview. snapshot, action/_action, make_server through EOF identical. command_center.py same blob b2d5f832d29eb1e53e4505d3620400e71688eb5e. Operator01 class exact text unchanged. All previous operator declarations and Queue rules preserved; no change to lease, claim, finish, reconcile, turn release, admission or security semantics.
+- Independently fetched all three fictional pilot source files at their exact commits and compared their Git blob SHAs against candidate local fixtures: 3/3 identical. Receipt ae1ba35b17c5a7c10b1da592da556fc709921c86 / 692ae9b548c6b0cb44bfc17c16571fedffb65ea8; result 7dd0b87ece88b006b4da5b4b097bdbc88e05d0be / 87523dd7a0632907d61799465827c3f08825fa47; terminal 0aca70a595912c6b670b0491172e29c2a2a1e71f / ebcf7380b19d0424ab413f2eb51020e92eba6dee. Manifest blob 8e1cdca8025a53f25cac253f12d1baf92bd0dc14. No contact with E1 or repeat of manual pilot; these are declarations, not independent platform proof.
+- Candidate test_operator_panel.py blob 68e024208e87c2a8456d48df92b353526d0bca58. Each case copies versioned fictional fixtures into fresh TemporaryDirectory; each variant creates a separate fresh sub-home with its own fixture Queue, two fictional loopback agents/events, active claim/lease and enabled budget, nonempty reservation/log state. Direct render, no HTTP server, browser or transport. No persisted config or sources, no runtime thread, no injected dispatch. Semantic snapshot before/after repeated identical renders includes events/agents/leases/log/settings/pauses/resources/roles/reservations/notices. Tripwires assert no calls to poll, subprocess, voice, browser, Monitor.tick, adapters observe/deliver/dispatch, Queue ingest/claim/finish/reconcile/release_resources/confirm_turn_end/pause/reserve_manual_turn. No real home access; setup mutations solely isolated fixture.
+
+## Verified CI and checkpoint
+Original A6 Actions run 47115935105, jobs 144286812818 (Linux budget) and 144286813178 (Windows regression) completed SUCCESS. Direct original Linux log reports TESTED_SHA=fafc1390f594c2b446018a691f4a1de9372da1f1; all A1–A6 and O1–O5 methods ok, panel 23 tests in 10.130s. O1–O5 prior independent acceptance e5e9f766f03d1957b64e8eac4c6bcd5a7704f5e2 (candidate 9290d42a), preserved by unchanged relevant code/test class and actual A6 log on new exact pin. No old full suite or O1–O5 rerun by D2.
+
+Independent D2 checkpoint 5b6062ba1a9f36cf95244957bc79d0395aacc7d9, .github/workflows/cc-d2-operator02-acceptance.yml. Fresh exact checkout, read-only repository permission, no persisted checkout credentials, clean git status before/after, Python 3.11 on GitHub Ubuntu runner. Executed ONLY python -B -m unittest -v test_operator_panel.RecipientPreviewTests. Actual Actions run 47120142282, job 144301650037 COMPLETED/SUCCESS; direct raw log:
+```
+TESTED_SHA=fafc1390f594c2b446018a691f4a1de9372da1f1
+test_a1_receipt_only (test_operator_panel.RecipientPreviewTests.test_a1_receipt_only) ... ok
+test_a2_missing_receipt (test_operator_panel.RecipientPreviewTests.test_a2_missing_receipt) ... ok
+test_a3_duplicate (test_operator_panel.RecipientPreviewTests.test_a3_duplicate) ... ok
+test_a4_invalid_identity_format_pin_order (test_operator_panel.RecipientPreviewTests.test_a4_invalid_identity_format_pin_order) ... ok
+test_a5_done_and_exact_result (test_operator_panel.RecipientPreviewTests.test_a5_done_and_exact_result) ... ok
+test_a6_blocker (test_operator_panel.RecipientPreviewTests.test_a6_blocker) ... ok
+Ran 6 tests in 0.655s
+OK
+ISOLATED_OPERATOR02_ONLY
+```
+A6 run https://github.com/SirRosa/AST-Command-Center/actions/runs/47115935105 ; D2 run https://github.com/SirRosa/AST-Command-Center/actions/runs/47120142282 .
+
+## Independent verdict on same candidate
+| ID | Exact evidence from executed assertions | Verdict |
+|---|---|---|
+| A1 | Correct pinned task/recipient receipt, ODEBRANE once, terminal UNKNOWN, no result link. Nonfixture and nonfresh injection rejected, ordinary panels have no section. | PASS |
+| A2 | Empty input, terminal alone, result/terminal without receipt: UNKNOWN, no accepted completion, errors for orphan records. | PASS |
+| A3 | Identical repeated receipt and terminal: exactly one declaration each and one result link. Conflicting receipt invalidates receipt and terminal; conflicting terminal preserves valid receipt but UNKNOWN completion/no link. | PASS |
+| A4 | Wrong task/recipient, malformed and duplicate-key JSON, wrong commit/blob, bad manifest ordering/repository, terminal identity/format and result/receipt order rejected. Valid receipt retained where only terminal/result is invalid. | PASS |
+| A5 | Exact three reproduced fixture records: ODEBRANE and GOTOWE, exact expected pinned GitHub result link. Wrong host/commit/query, missing or tampered result: terminal UNKNOWN and no accepted link. | PASS |
+| A6 | Separately pinned synthetic BLOKER with concrete reason, safely escaped markup, no arbitrary link; empty, whitespace, null, unpaired surrogate reasons rejected. | PASS |
+
+All six share the active lease/Queue semantic no-mutation assertions and no-effect tripwires; all pass. Operator declaration still present and distinct, no automatic delivery/retry/release/settlement. O1–O5 preserved without new independent repetition. No unmet A1–A6 criterion found. Scope: offline isolated tests, not visual browser rendering, not execution of A1–A6 on Windows by D2, not real input receipt, readiness, end of turn, live transport, autonomous loop, restart or deployment. Production Queue (including read/hash), actual conversations, browser, Work/Codex and PWG untouched by construction; no actual device accessed. CC-LIVE-FEAS-01 remains CLOSED_NO_GO. No additional authorization or user decision requested. FINAL_DELIVERY.
