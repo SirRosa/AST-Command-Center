@@ -1,4 +1,6 @@
-# HANDOFF — Dyrygent CC-3 / 2026-12-01 15:33 CET
+# HANDOFF — Dyrygent CC-4 / 2026-12-03
+
+**Przejęcie koordynacji CC-3 → CC-4 (2026-12-03, decyzja użytkownika).** Obowiązujący handoff: [tasks/CC-4-Conductor-Handoff.md](tasks/CC-4-Conductor-Handoff.md), commit 24bea6d0e3de819ba82f72b35bcb70c6ef8a58f6. CC-4 przejmuje pełną odpowiedzialność organizacyjną po CC-3; CC-3 kończy koordynację z chwilą przejęcia. Nie zatrzymywać aktywnych A5/C2/D2/E ani nie uruchamiać dwóch Dyrygentów. Pełny mandat techniczny i wdrożeniowy A5 wobec Dyrygenta pozostaje bez zmian. Nadrzędna decyzja DEPLOYMENT FIRST znosi projektowy zakaz wdrożenia; aktualne faktyczne uprawnienia, odmowy, scope, warunki rzeczywistej gotowości, limit 6 i pozostałe zabezpieczenia nadal obowiązują. Użytkownik ma najwyżej godzinę dziennie. Priorytet: pierwsza rzeczywista pętla SELF_HOSTING_FIRST, nie ponowny audyt. Starsze wskazania CC-3 jako aktywnego Dyrygenta i adresata nowych przydziałów należy rozumieć jako CC-4 wyłącznie po poprawnym autoryzowanym przypisaniu nowej tożsamości/generacji; nie przepisywać mechanicznie historycznych korelacji, tras lub grantów. CC-4 nie jest dodatkową bramką akceptacji dla A5. Wszystkie wcześniejsze sprzeczne instrukcje organizacyjne są zastąpione. Historyczne dowody pozostają bez zmian.
 
 **Nadrzędna decyzja użytkownika — DEPLOYMENT FIRST (2026-12-03).** Projektowe wstrzymanie wdrożenia oraz dodatkowe bramki zgody Dyrygenta zostają zniesione. Obowiązuje [tasks/CC-Deployment-First.md](tasks/CC-Deployment-First.md): A5 samodzielnie wykonuje normalne dozwolone wdrożenia, aktualizacje i uruchomienia w ramach już udzielonego mandatu; bez odzyskiwania raportu A3 i bez ponawiania rutynowej zgody organizacyjnej. Historyczne raporty nie stanowią nowych zakazów. NOT_RUN opisuje brak dowodu wykonania, nie nakaz wstrzymania. Faktycznych odmów nie wolno ponawiać ani obchodzić; obowiązujące uprawnienia, zabezpieczenia, warunki rzeczywistej gotowości i limit 6 pozostają. W razie konkretnej niedostępnej operacji nie wstrzymywać niezależnych dozwolonych prac. Ta decyzja zastępuje sprzeczne wcześniejsze instrukcje.
 
@@ -16,7 +18,7 @@
 
 **Aktualizacja decyzji użytkownika (2026-12-01):** obowiązuje globalny limit 6 aktywnych tur (1 Dyrygent, maks. 4 Wykonawców, 1 Tester), wspólny dla projektów zarządzanych przez CC, bez niezależnych ręcznych rozmów użytkownika. Nadzorca poza rutynowym routingiem, wyjątek awaryjny w README.md §4.D. Szczegóły w README.md i AGENTS.md; stary dashboard 42 miejsc nie jest wymaganiem. Wdrożenie strażnika przed autonomicznym pilotażem, bez zmiany bieżącego DEC-012. Nie jest to oficjalny limit OpenAI ani potwierdzenie wdrożenia.
 
-## Przejęcie odpowiedzialności
+## Historyczne przejęcie odpowiedzialności CC-2 → CC-3 (nieaktualne jako instrukcja)
 CC-3 przejmuje pełną odpowiedzialność od CC-2. Jeden aktywny Dyrygent; CC-2 kończy koordynację. Najpierw aktualne AGENTS.md (autonomia DEC-011B), CONDUCTORS.md (§7), README.md, niniejsza sekcja, ostatnie wpisy PROGRESS.md oraz tasks/CC-DEC-012.md na main. Starsze wpisy są historyczne; nie wczytuj wszystkich raportów ani logów bez potrzeby. Aktualny stan weryfikuj przez rzeczywiste GitHub refs, diffs i dowody. Nie rozpoczynaj pracy od nowa.
 
 ## Stan i ścieżka krytyczna
