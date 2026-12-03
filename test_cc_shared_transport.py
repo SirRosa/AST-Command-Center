@@ -159,6 +159,32 @@ class SharedTransportTests(unittest.TestCase):
         self.assertEqual(self.inputs,[])
         self.assertEqual(self.q.turn_budget_status()["active"],0)
 
+    def test_private_preinvoke_service_limit_latches_global_pause(self):
+        calls=[]
+        def observation(target):
+            calls.append(target)
+            # Monitor's two probes succeed. Adapter's additional private
+            # probe observes a new limit before binding/invocation.
+            if len(calls)==3:
+                return Observation(target,"SERVICE_LIMIT",time.monotonic(),
+                                   self.generations[target.agent],True)
+            return self.observe(target)
+        self.ready["C"]=True
+        self.q.ingest(event("other","W","C","other-turn"),REPO)
+        self.monitor=self.new_monitor(self.build(observe_fixture=observation))
+        self.assertEqual(self.monitor.tick().status,"QUEUED")
+        self.assertEqual(len(calls),3)
+        self.assertEqual(self.inputs,[])
+        self.assertEqual(self.q.turn_budget_status()["active"],0)
+        self.assertTrue(self.q.turn_budget_status()["service_limit_latched"])
+        self.assertTrue(self.q.state()["paused"])
+        with self.assertRaises(ValueError):
+            self.q.pause(False)
+        self.assertEqual(self.monitor.tick().status,"PAUSED")
+        self.assertEqual(self.state("other"),"QUEUED")
+        self.q.recover()
+        self.assertTrue(self.q.turn_budget_status()["service_limit_latched"])
+
     def test_default_and_live_route_never_call_sources(self):
         def forbidden(*args):self.fail("unavailable source invoked")
         disabled=SharedMV3Adapter(self.q,observe_fixture=forbidden,bind_fixture=forbidden,

@@ -193,6 +193,11 @@ class SharedMV3Adapter:
             if not self._ready(observation,target,now-self.max_age):
                 return result("NOT_SENT")
             fresh=self.observe(target)
+            # This private pre-invocation probe is not Monitor._observe().
+            # Preserve explicit trusted limit evidence instead of collapsing
+            # it into an ordinary NOT_SENT (which could admit another target).
+            if fresh.state=="SERVICE_LIMIT":
+                return result("SERVICE_LIMIT_BEFORE_EFFECT")
             if fresh.state!="READY" or fresh.generation!=generation:
                 return result("NOT_SENT")
             binding=self._binding(target,generation)

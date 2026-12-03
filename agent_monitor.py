@@ -61,6 +61,8 @@ class Adapter(Protocol):
         """Independently recheck UI readiness/identity at the send boundary.
         Invoke authorize exactly once immediately before any side effect.
         Do not send if false; UNCERTAIN if effect cannot be excluded.
+        SERVICE_LIMIT_BEFORE_EFFECT is a fresh, explicit trusted limit
+        observation before invoking transport; Monitor latches global pause.
         Never derive SENT from a click alone. INPUT_ACTION_CONFIRMED means
         exact input-action evidence only, never a delivery receipt; it
         retains the reservation and stops for independent reconciliation.
@@ -387,6 +389,17 @@ class Monitor:
                 or result.event_id != claim["event_id"] or result.lease != claim["lease"]
                 or duplicate_guard):
             return self._finish(claim, "UNCERTAIN", "TRANSPORT_RESULT")
+        if result.outcome == "SERVICE_LIMIT_BEFORE_EFFECT":
+            # Trusted adapter observed the restriction before invoking the
+            # transport. Even an inconsistent result must stop admission;
+            # only a positively no-effect path can return the reservation.
+            try:
+                self.queue.record_service_limit()
+            except Exception:
+                return self._finish(claim, "UNCERTAIN", "TRANSPORT_ERROR")
+            if called or authorized:
+                return self._finish(claim, "UNCERTAIN", "TRANSPORT_RESULT")
+            return self._finish(claim, "NOT_SENT", "STATE_CHANGED")
         if result.outcome == "SENT" and authorized:
             return self._finish(claim, "SENT")
         if result.outcome == "INPUT_ACTION_CONFIRMED" and authorized:
