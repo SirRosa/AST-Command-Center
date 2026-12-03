@@ -261,7 +261,7 @@ const SelfAddress = (() => {
     ticket={...ticket};ownedTab={id:ownedTab?.id,windowId:ownedTab?.windowId};
     return attempt(ownedTab,async a=>{
      const r=await read();
-     if(!matches(r,ticket,ownedTab)||!["CONSUMED","LOST"].includes(r.state)||a.revoked)return false;
+     if(!matches(r,ticket,ownedTab)||a.revoked)return false;
      if(ownerMode){
       // REGISTERED: exact existing Queue generation/receipt was settled.
       // RECONCILED_NO_EFFECT: independent durable no-effect cancellation.
@@ -269,9 +269,10 @@ const SelfAddress = (() => {
       // by the existing Queue, which the source must verify before any begin.
       if(r.state==="CONSUMED"&&r.input){
        await proof(r,"REGISTERED",a);
-      }else if(r.state==="LOST")await proof(r,"RECONCILED_NO_EFFECT",a);
-      else return false;
-     }
+      }else if(r.state==="LOST"||(live(r)&&!fresh(r))){
+       await proof(r,"RECONCILED_NO_EFFECT",a);
+      }else return false;
+     }else if(!["CONSUMED","LOST"].includes(r.state))return false;
      await remove();
      return !a.revoked;
     },false);
