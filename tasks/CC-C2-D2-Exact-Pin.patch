@@ -1,0 +1,12 @@
+diff --git a/transports/mv3_passive/stage_shared_controller.py b/transports/mv3_passive/stage_shared_controller.py
+--- a/transports/mv3_passive/stage_shared_controller.py
++++ b/transports/mv3_passive/stage_shared_controller.py
+@@ -86,7 +86,7 @@ def _sources(paths):
+ def _git(checkout, *args):
+     # Read-only Git object access; no network, checkout, fetch or execution of
+     # release code. Caller supplies trusted local object store.
+-    return subprocess.check_output(["git", "-C", str(checkout), *args],
++    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(checkout), *args],
+                                    timeout=30, stderr=subprocess.DEVNULL)
+ 
+ 

@@ -1,0 +1,42 @@
+name: CC-C2 independent D2 release pin regression
+on:
+  push:
+    branches: [work/cc-c2-mv3-integration]
+    paths: [test_c2_release_pin.py, tasks/CC-C2-D2-Exact-Pin.patch, .github/workflows/cc-c2-release-pin.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 9d377ced7e0445ab4dc6d251b9070165fed1515a
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Reproduce exact commit pin discrepancy
+        shell: bash
+        run: |
+          cd candidate
+          echo "A5_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "9d377ced7e0445ab4dc6d251b9070165fed1515a"
+          cp ../test_c2_release_pin.py .
+          set +e
+          python -B -m unittest -v test_c2_release_pin > ../before.log 2>&1
+          rc=$?
+          set -e
+          cat ../before.log
+          test "$rc" -eq 1
+          grep -q 'REPLACEMENT_CHANGED_EXACT_COMMIT_PIN' ../before.log
+          grep -q 'FAILED (failures=1)' ../before.log
+      - name: Verify exact-pin correction only
+        shell: bash
+        run: |
+          cd candidate
+          git apply --check ../tasks/CC-C2-D2-Exact-Pin.patch
+          git apply ../tasks/CC-C2-D2-Exact-Pin.patch
+          python -B -m unittest -v test_c2_release_pin
