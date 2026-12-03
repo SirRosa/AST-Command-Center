@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -30,6 +31,19 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 _PRESERVE = ["extension/routes.js", "extension/config.js", "local.json"]
 _PREFIX = "controller-delta/"
 _INDEX = "release-index.json"
+# Earliest independently reviewed shared-controller closure (ff84b057).
+# Later optional modules can be absent in an older complete rollback, but
+# a reviewed commit containing only a few selected public files is not a
+# runnable rollback release. Keep this baseline explicit.
+_ROLLBACK_CORE = (
+    "Start-Command-Center.cmd", "OPERATOR.md", "agent_control.py",
+    "agent_monitor.py", "cc_monitor_adapter.py", "cc_mv3_bridge.py",
+    "cc_requests.py", "chat_lifecycle.py", "command_center.py",
+    "context_telemetry.py", "generation_ingress.py", "generation_turns.py",
+    "operator_panel.py", "resume_agent.py", "send_message.py",
+    "telemetry_reporting.py", "turn_budget.py", "transports/cc_a2.py",
+    "transports/mv3_registered/bridge.py", "transports/mv3_roundtrip/bridge.py",
+)
 
 
 def require(ok, reason):
@@ -69,12 +83,12 @@ def _json_unique(raw):
 
 def _paths(paths):
     paths = tuple(paths)
-    require(bool(paths) and len(paths) == len(set(paths))
-            and len(paths) == len({p.casefold() for p in paths}), "INVALID_CONTROLLER_ALLOWLIST")
-    require(all(isinstance(p, str) and
+    require(bool(paths) and all(isinstance(p, str) and
                 re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", p)
                 and all(part not in (".", "..") for part in PurePosixPath(p).parts)
                 for p in paths), "INVALID_CONTROLLER_ALLOWLIST")
+    require(len(paths) == len(set(paths)) and
+            len(paths) == len({p.casefold() for p in paths}), "INVALID_CONTROLLER_ALLOWLIST")
     return paths
 
 
@@ -180,6 +194,7 @@ def prepare_controller_release(candidate, rollback, *, candidate_pin, rollback_p
     current = _paths(CONTROLLER + SHARED_CORE)
     previous = _paths(rollback_paths)
     require(set(previous) <= set(current), "UNREVIEWED_ROLLBACK_PATH")
+    require(set(CONTROLLER + _ROLLBACK_CORE) <= set(previous), "ROLLBACK_CONTROLLER_INCOMPLETE")
     require(type(candidate_pin) is ReleasePin and type(rollback_pin) is ReleasePin
             and candidate_pin.commit != rollback_pin.commit
             and candidate_pin.archive_sha256 != rollback_pin.archive_sha256,
@@ -223,6 +238,14 @@ def prepare_controller_release(candidate, rollback, *, candidate_pin, rollback_p
                                   "no_automatic_database_restore_or_event_replay"],
         },
     }
-    write_exclusive(root / "release-plan.json",
-                    (json.dumps(plan, sort_keys=True, indent=2) + "\n").encode())
+    # Publish completion only after a fully flushed/read-back plan. A disk
+    # failure during the write leaves only a pending file, never a valid
+    # completion marker. Both paths are inside our exclusive fresh root.
+    pending = root / "release-plan.pending"
+    complete = root / "release-plan.json"
+    plan_bytes = (json.dumps(plan, sort_keys=True, indent=2) + "\n").encode()
+    write_exclusive(pending, plan_bytes)
+    require(_regular(pending).read_bytes() == plan_bytes and not complete.exists(),
+            "STAGING_PLAN_READBACK_MISMATCH")
+    os.rename(pending, complete)
     return root
