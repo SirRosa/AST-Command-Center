@@ -1,0 +1,14 @@
+{
+  "declaration_id": "DONE-CC-E1-COOP-0312-P01-T1-302A18B1",
+  "recipient": "CC-E1",
+  "binding_ref": "binding-f5c2b1f1b9db7e1ccb224c7ea21dac65",
+  "epoch": "COOP-0312-P01",
+  "task_id": "COOP-E1-0312-P01",
+  "correlation": "COOP-E1-0312-P01-T1",
+  "status": "GOTOWE",
+  "result_commit": "12be181d1c0a925463608f2ce2268a480a6969fd",
+  "result_path": "pilot/cc-coop-report-01/status/CC-E1/result.txt",
+  "result_blob_sha": "797bc3a626e89949187fe1c78c46395c427571c1",
+  "result_url": "https://github.com/SirRosa/AST-Command-Center/blob/12be181d1c0a925463608f2ce2268a480a6969fd/pilot/cc-coop-report-01/status/CC-E1/result.txt",
+  "ready": false
+}
