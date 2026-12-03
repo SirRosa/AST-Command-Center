@@ -1,0 +1,9 @@
+{
+  "declaration_id": "READY-CC-E1-COOP-0312-P01-7B9C2E",
+  "recipient": "CC-E1",
+  "binding_ref": "binding-f5c2b1f1b9db7e1ccb224c7ea21dac65",
+  "epoch": "COOP-0312-P01",
+  "status": "READY",
+  "ready": true,
+  "previous_task_id": null
+}
