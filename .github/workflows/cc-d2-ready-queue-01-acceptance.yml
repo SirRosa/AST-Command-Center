@@ -1,0 +1,128 @@
+name: CC-D2 CC-READY-QUEUE-01 independent acceptance
+on:
+  push:
+    branches: [work/cc-d2-transport-verification]
+    paths:
+      - .github/workflows/cc-d2-ready-queue-01-acceptance.yml
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 20d12bc1a305f0f4d536dd5133a2fa5f2c31ed8f
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exact candidate R1–R6 and targeted crash boundary
+        shell: bash
+        run: |
+          echo "TESTED_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "20d12bc1a305f0f4d536dd5133a2fa5f2c31ed8f"
+          test -z "$(git status --porcelain)"
+          export PYTHONPATH="$PWD"
+          python -B tests/fixtures/cc-ready-queue-01/test_ready_fixture.py -v
+          python -B - <<'PY'
+          import sys
+          from dataclasses import replace
+          from unittest.mock import patch
+          sys.path.insert(0, "tests/fixtures/cc-ready-queue-01")
+          from ready_fixture import Recorder
+          from test_ready_fixture import ReadyQueue01
+          import turn_budget as budget
+
+          class CrashBoundary(BaseException):
+              pass
+
+          t = ReadyQueue01()
+          try:
+              for outcome in ("QUALIFIED", "REFUSED", "UNCERTAIN"):
+                  f, report = t.make(full=True, resource=True)
+                  with f.q.db() as c:
+                      prior_slot = budget.active(c, "P", "W")["id"]
+                  prior = t.state(f, "prior")
+                  before = t.rows(f)
+                  assert f.tick(report) == "WAIT"
+                  f.clock.advance(15000)
+                  f.recorder.outcome = outcome
+                  # Inspect durable commit from inside the reentrant recorder seam,
+                  # then simulate loss before the in-memory recorder append.
+                  def cut(report_id, event_id, observed):
+                      assert (report_id, event_id, observed) == ("report-one", "next-one", outcome)
+                      with f.q.db() as c:
+                          stored = c.execute("SELECT * FROM fixture_ready_reports WHERE id=?", (report_id,)).fetchone()
+                          assert stored["state"] == outcome and stored["next_event"] == event_id
+                          assert stored["reservation_id"] == prior_slot
+                          active = budget.active(c, "P", "W")
+                          assert active["id"] == prior_slot
+                          assert active["event_id"] == ("prior" if outcome == "REFUSED" else event_id)
+                          assert budget.consistent(c) and budget.within(c)
+                      raise CrashBoundary()
+                  with patch.object(f.recorder, "record", side_effect=cut) as rec:
+                      try:
+                          f.tick(report)
+                          raise AssertionError("fault not reached")
+                      except CrashBoundary:
+                          pass
+                      rec.assert_called_once()
+                  assert f.recorder.attempts == []
+                  assert t.state(f, "prior") == prior
+                  assert t.state(f, "next-two")["state"] == "QUEUED"
+                  if outcome == "REFUSED":
+                      assert t.rows(f) == before
+                  else:
+                      event = t.state(f, "next-one")
+                      assert event["state"] == "DISPATCHING" and event["lease"]
+                  durable = t.rows(f)
+                  f.reopen()
+                  f.recorder = Recorder()
+                  assert f.tick(report) == "ALREADY_" + outcome
+                  f.tick(replace(report, report_id="different-report"))
+                  assert f.recorder.attempts == []
+                  assert t.rows(f) == durable
+                  # Real recovery code, only on owned disposable DB; never invoke
+                  # an external effect or restart an application.
+                  f.q.recover()
+                  assert f.q.state()["paused"]
+                  if outcome != "REFUSED":
+                      assert t.state(f, "next-one")["state"] == "UNCERTAIN"
+                  else:
+                      t.assert_queued(f)
+                  assert f.q.turn_budget_status()["active"] == 6
+                  assert f.tick(report) == "ALREADY_" + outcome
+                  assert f.recorder.attempts == []
+                  assert t.state(f, "next-two")["state"] == "QUEUED"
+                  print("D2_CRASH_BEFORE_RECORD", outcome, "PASS; durable qualification/refusal/uncertainty, no recorded effect or replay", flush=True)
+              # UNCERTAIN recorder succeeds but settlement fails: preserve
+              # consumed report/lease and no replay, ordinary recovery pauses.
+              f, report = t.make()
+              f.tick(report)
+              f.clock.advance(15000)
+              f.recorder.outcome = "UNCERTAIN"
+              with patch.object(f.q, "finish", side_effect=CrashBoundary()) as finish:
+                  try:
+                      f.tick(report)
+                      raise AssertionError("fault not reached")
+                  except CrashBoundary:
+                      pass
+                  finish.assert_called_once()
+              assert len(f.recorder.attempts) == 1
+              assert t.state(f, "next-one")["state"] == "DISPATCHING"
+              f.reopen()
+              assert f.tick(report) == "ALREADY_UNCERTAIN"
+              assert len(f.recorder.attempts) == 1
+              f.q.recover()
+              assert f.q.state()["paused"] and t.state(f, "next-one")["state"] == "UNCERTAIN"
+              assert f.q.turn_budget_status()["active"] == 1
+              assert f.tick(report) == "ALREADY_UNCERTAIN"
+              assert len(f.recorder.attempts) == 1
+              print("D2_CRASH_BEFORE_SETTLEMENT UNCERTAIN PASS", flush=True)
+          finally:
+              t.doCleanups()
+          PY
+          test -z "$(git status --porcelain)"
+          echo "ISOLATED_READY_QUEUE01_ONLY"
