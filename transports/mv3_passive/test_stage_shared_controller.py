@@ -195,11 +195,19 @@ class ControllerStagingTests(unittest.TestCase):
             self.prepare(rollback_paths=self.current)
         self.assert_no_stage()
 
+    def test_incomplete_rollback_denied_even_with_exact_git_pins(self):
+        paths = ("OPERATOR.md",)
+        path, pin = self.archive("incomplete-old.zip", self.old, paths)
+        with self.assertRaisesRegex(ValueError, "ROLLBACK_CONTROLLER_INCOMPLETE"):
+            self.prepare(rollback=path, rollback_pin=pin, rollback_paths=paths)
+        self.assert_no_stage()
+
     def test_failed_write_leaves_no_completion_plan(self):
         original = stage.write_exclusive
         def fail_plan(path, data):
-            if path.name == "release-plan.json":
-                raise OSError("fixture disk failure")
+            if path.name == "release-plan.pending":
+                original(path, data[:17])
+                raise OSError("fixture disk failure after partial write")
             original(path, data)
         with patch.object(stage, "write_exclusive", side_effect=fail_plan):
             with self.assertRaises(OSError):
@@ -207,6 +215,7 @@ class ControllerStagingTests(unittest.TestCase):
         roots = list(self.scratch.iterdir())
         self.assertEqual(len(roots), 1)
         self.assertFalse((roots[0] / "release-plan.json").exists())
+        self.assertTrue((roots[0] / "release-plan.pending").is_file())
         self.assertEqual({p.name: p.read_bytes() for p in self.home.iterdir()}, self.protected)
 
 
