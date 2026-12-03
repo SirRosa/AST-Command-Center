@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "pilot": "CC-COOP-REPORT-01",
+  "epoch": "COOP-0312-P01",
+  "recipient": "CC-E1",
+  "binding_ref": "binding-f5c2b1f1b9db7e1ccb224c7ea21dac65",
+  "address_digest": {
+    "algorithm": "SHA-256",
+    "encoding": "UTF-8",
+    "value": "a2b17383697df5f5ebebea6ad6215f2e83f6f324d0f8fbae37b45b654e43c212"
+  },
+  "folder": "pilot/cc-coop-report-01/status/CC-E1/",
+  "task_id": "COOP-E1-0312-P01",
+  "correlation": "COOP-E1-0312-P01-T1",
+  "assignment_state": "BOUND_AWAITING_READY",
+  "confirmation": {
+    "commit": "f9c9b77bb9b046b53c1976ee41af68192c9f761d",
+    "path": "pilot/cc-coop-report-01/binding-confirmation.json",
+    "blob_sha": "3ff2b2052bb2b6de4cb3fad5ecaca08261115b06",
+    "status": "CONFIRMED_COOPERATIVE"
+  },
+  "decision": "bea6dc82cea823356877f20bcc18ef53086cb25e"
+}
