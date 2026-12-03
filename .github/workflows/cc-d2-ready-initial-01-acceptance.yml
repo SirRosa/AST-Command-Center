@@ -1,0 +1,30 @@
+name: CC-D2 CC-READY-INITIAL-01 independent acceptance
+on:
+  push:
+    branches: [work/cc-d2-transport-verification]
+    paths:
+      - .github/workflows/cc-d2-ready-initial-01-acceptance.yml
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ca48a658335dcfa7067d332985a1d3e24cd6c709
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exact candidate I1-I4 only
+        shell: bash
+        run: |
+          echo "TESTED_SHA=$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "ca48a658335dcfa7067d332985a1d3e24cd6c709"
+          test -z "$(git status --porcelain)"
+          export PYTHONPATH="$PWD:$PWD/tests/fixtures/cc-ready-queue-01"
+          python -B tests/fixtures/cc-ready-initial-01/test_initial_fixture.py -v InitialReady01
+          test -z "$(git status --porcelain)"
+          echo "ISOLATED_INITIAL_READY01_ONLY"
