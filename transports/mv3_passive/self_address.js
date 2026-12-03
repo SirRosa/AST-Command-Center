@@ -32,6 +32,7 @@ const SelfAddress = (() => {
   "input_action_confirmed","input_request_id","no_draft","observed_at_ms","owner_verified",
   "phase","prompt_sha256","receipt_verified","service_unrestricted","tab_id","ticket",
   "turn_inactive","window_id"].sort();
+ const TERMINAL_PHASES=new Set(["REGISTERED","RECONCILED_NO_EFFECT"]);
  const PROOF_FLAGS=["grant_current","input_action_confirmed","no_draft","owner_verified",
   "receipt_verified","service_unrestricted","turn_inactive"];
  function sourceProof(v,phase,ticket,owned,correlation,now){
@@ -42,13 +43,16 @@ const SelfAddress = (() => {
    &&v.observed_at_ms<=now&&now-v.observed_at_ms<=5000&&now<v.expires_at_ms
    &&v.expires_at_ms-v.observed_at_ms<=900000
    &&PROOF_FLAGS.every(k=>typeof v[k]==="boolean")
-   &&v.owner_verified===true&&v.grant_current===true&&v.service_unrestricted===true
+   &&v.owner_verified===true
+   &&(TERMINAL_PHASES.has(phase)||v.grant_current===true&&v.service_unrestricted===true)
    &&(phase==="RESERVED"?v.document_id===null&&v.input_request_id===null&&v.prompt_sha256===null:
       (typeof v.document_id==="string"&&DOC.test(v.document_id)
-       &&hex(v.input_request_id,32)&&hex(v.prompt_sha256,64)))
+       &&(hex(v.input_request_id,32)&&hex(v.prompt_sha256,64)
+          ||phase==="RECONCILED_NO_EFFECT"&&v.input_request_id===null&&v.prompt_sha256===null)))
    &&(["COMPLETED","REGISTERED"].includes(phase)?
        v.input_action_confirmed&&v.receipt_verified&&v.turn_inactive&&v.no_draft:
-       !v.input_action_confirmed&&!v.receipt_verified);
+       !v.input_action_confirmed&&!v.receipt_verified
+       &&(phase!=="RECONCILED_NO_EFFECT"||v.turn_inactive&&v.no_draft));
  }
  // One controller per MV3 worker. Register listeners synchronously on
  // import/worker startup. Session storage keeps only a bounded ownership
@@ -65,8 +69,10 @@ const SelfAddress = (() => {
    serialTail=job.catch(()=>{});
    return job;
   };
-  const read=async()=> (await api.storage.session.get(KEY))[KEY];
-  const write=async value=>api.storage.session.set({[KEY]:value});
+  function storageError(error){storageFailed=true;if(inFlight)inFlight.revoked=true;throw error;}
+  const read=async()=> (await api.storage.session.get(KEY).catch(storageError))[KEY];
+  const write=async value=>api.storage.session.set({[KEY]:value}).catch(storageError);
+  const remove=async()=>api.storage.session.remove(KEY).catch(storageError);
   function live(r){return r&&["ROOT","CANDIDATE"].includes(r.state);}
   function check(v){if(!v)throw Error("SELF_ADDRESS_UNKNOWN");}
   function fresh(r){return number(r.created)&&number(r.expires)&&r.created<=now()&&now()<r.expires
@@ -95,20 +101,29 @@ const SelfAddress = (() => {
       &&r.tab_id===owned.id&&r.window_id===owned.windowId;
   }
   async function proof(r,phase,attempt){
-   check(ownerMode&&valid(r,attempt));
+   // Terminal cleanup has no external effect. It may settle expired session
+   // ownership only with fresh, exact independent durable reconciliation.
+   const eligible=()=>TERMINAL_PHASES.has(phase)?!closed&&!storageFailed&&!attempt.revoked:valid(r,attempt);
+   check(ownerMode&&eligible());
    // Source is an internal, trusted worker/paired-owner function supplied by
    // A5. It must read current independent ownership/reservation/receipt
    // evidence; phase strings or booleans from agent JSON are not a source.
-   const v=await readOwner(Object.freeze({...r.ticket}),phase);
-   check(valid(r,attempt)&&sourceProof(v,phase,r.ticket,
+   const abort=new AbortController();let timer;
+   let v;
+   try{
+    v=await Promise.race([Promise.resolve().then(()=>readOwner(Object.freeze({...r.ticket}),phase,abort.signal)),
+       new Promise((_,reject)=>{timer=setTimeout(()=>{abort.abort();reject(Error("SELF_ADDRESS_SOURCE_TIMEOUT"));},2500);})]);
+   }finally{clearTimeout(timer);}
+   check(eligible()&&sourceProof(v,phase,r.ticket,
     {id:r.tab_id,windowId:r.window_id},r.correlation_id,now()));
    if(phase!=="RESERVED"){
     check(v.document_id===r.document_id);
     if(r.input)check(v.input_request_id===r.input.request_id&&v.prompt_sha256===r.input.prompt_sha256);
+    else if(phase==="RECONCILED_NO_EFFECT")check(v.input_request_id===null&&v.prompt_sha256===null);
    }
    return v;
   }
-  function publicBinding(r,status){
+  function privateBinding(r,status){
    return {...r.ticket,status,correlation_id:r.correlation_id,tab_id:r.tab_id,
      window_id:r.window_id,document_id:r.document_id};
   }
@@ -153,7 +168,9 @@ const SelfAddress = (() => {
   return Object.freeze({
    // ownedTab MUST come from the trusted bootstrap creator, never active
    // tab lookup or a caller's claimed URL. Bootstrap may start only after
-   // this has returned true; this code never creates or sends anything.
+   // this has returned true (legacy fixture) or DOCUMENT_BOUND (owner path);
+   // the latter still requires claimInput and the owner's effect-time check.
+   // This code never creates or sends anything.
    async begin(ticket,ownedTab){
     const failure=ownerMode?unknown():false;
     if(!binding(ticket))return failure;
@@ -172,10 +189,10 @@ const SelfAddress = (() => {
       r.document_id=await document(r,ROOT,null,a);
       await tab(r,ROOT,a);
       if(ownerMode)await proof(r,"RESERVED",a);
-      check(valid(r,a)&&await api.permissions.contains(ORIGIN));
+      check(valid(r,a)&&await api.permissions.contains(ORIGIN)&&valid(r,a));
       await write(r);
       if(!valid(r,a)){await lose(r);return failure;}
-      return ownerMode?publicBinding(r,"DOCUMENT_BOUND"):true;
+      return ownerMode?privateBinding(r,"DOCUMENT_BOUND"):true;
      }catch(_){return failure;}
     },failure);
    },
@@ -189,18 +206,19 @@ const SelfAddress = (() => {
     return attempt(ownedTab,async a=>{
      const r=await read();
      if(!matches(r,ticket,ownedTab)||r.state!=="ROOT"||r.input)return unknown();
+     let current=r;
      try{
       const p=await proof(r,"INPUT_AUTHORIZED",a);
       await tab(r,ROOT,a);await document(r,ROOT,r.document_id,a);
       const q=await proof(r,"INPUT_AUTHORIZED",a);
       check(p.input_request_id===q.input_request_id&&p.prompt_sha256===q.prompt_sha256);
       const next={...r,input:{request_id:q.input_request_id,prompt_sha256:q.prompt_sha256}};
-      await write(next);
+      current=next;await write(next);
       await proof(next,"INPUT_AUTHORIZED",a);
       check(valid(next,a)&&await api.permissions.contains(ORIGIN)&&valid(next,a));
-      return {...publicBinding(next,"INPUT_BOUND"),input_request_id:next.input.request_id,
+      return {...privateBinding(next,"INPUT_BOUND"),input_request_id:next.input.request_id,
        prompt_sha256:next.input.prompt_sha256};
-     }catch(_){await lose(r);return unknown();}
+     }catch(_){await lose(current);return unknown();}
     },unknown());
    },
    // One attempt after the independently authorized bootstrap. The local
@@ -239,17 +257,22 @@ const SelfAddress = (() => {
    // attempt must be independently reconciled; the owner's durable one-shot
    // bootstrap claim remains authoritative after removing ephemeral state.
    async retire(ticket,ownedTab){
+    if(!binding(ticket))return false;
+    ticket={...ticket};ownedTab={id:ownedTab?.id,windowId:ownedTab?.windowId};
     return attempt(ownedTab,async a=>{
      const r=await read();
      if(!matches(r,ticket,ownedTab)||!["CONSUMED","LOST"].includes(r.state)||a.revoked)return false;
      if(ownerMode){
-      // A5 may retire successful captures only after independently verified
-      // registry settlement. LOST/expired records require owner reconciliation;
-      // they never become a retry/new claim via this browser seam.
-      if(r.state!=="CONSUMED"||!r.input)return false;
-      await proof(r,"REGISTERED",a);
+      // REGISTERED: exact existing Queue generation/receipt was settled.
+      // RECONCILED_NO_EFFECT: independent durable no-effect cancellation.
+      // This only clears the browser record; same request remains tombstoned
+      // by the existing Queue, which the source must verify before any begin.
+      if(r.state==="CONSUMED"&&r.input){
+       await proof(r,"REGISTERED",a);
+      }else if(r.state==="LOST")await proof(r,"RECONCILED_NO_EFFECT",a);
+      else return false;
      }
-     await api.storage.session.remove(KEY);
+     await remove();
      return !a.revoked;
     },false);
    },
