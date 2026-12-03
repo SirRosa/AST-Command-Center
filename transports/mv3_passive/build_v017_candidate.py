@@ -55,6 +55,7 @@ SHARED_CORE = (
     "cc_monitor_adapter.py",
     "cc_mv3_bridge.py",
     "cc_requests.py",
+    "cc_receipt_source.py",
     "cc_shared_transport.py",
     "chat_lifecycle.py",
     "command_center.py",
@@ -70,6 +71,9 @@ SHARED_CORE = (
     "transports/cc_a2.py",
     "transports/mv3_registered/bridge.py",
     "transports/mv3_roundtrip/bridge.py",
+    "transports/mv3_passive/stage_shared_controller.py",
+    # Inactive identity source, NOT an extension-payload member.
+    "transports/mv3_passive/self_address.js",
 )
 
 

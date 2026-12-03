@@ -50,10 +50,11 @@ def verify(path, commit):
 root=pathlib.Path.cwd()
 names=['command_center','turn_budget','agent_monitor','cc_requests','agent_control',
        'send_message','resume_agent','operator_panel','chat_lifecycle','generation_ingress','self_address',
-       'generation_turns','cc_monitor_adapter','cc_mv3_bridge','cc_shared_transport','context_telemetry',
+       'generation_turns','cc_monitor_adapter','cc_mv3_bridge','cc_shared_transport','cc_receipt_source','context_telemetry',
        'telemetry_reporting','transports.cc_a2','transports.mv3_registered.bridge',
        'transports.mv3_roundtrip.bridge','transports.mv3_passive.run_temporary',
-       'transports.mv3_passive.run_samewindow','transports.mv3_passive.stage_v017']
+       'transports.mv3_passive.run_samewindow','transports.mv3_passive.stage_v017',
+       'transports.mv3_passive.stage_shared_controller']
 for n in names:
     mod=importlib.import_module(n)
     assert pathlib.Path(mod.__file__).resolve().is_relative_to(root),n

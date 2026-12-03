@@ -7,6 +7,12 @@ on:
       - 'command_center.py'
       - 'agent_monitor.py'
       - 'cc_shared_transport.py'
+      - 'cc_receipt_source.py'
+      - 'test_cc_receipt_source.py'
+      - 'transports/mv3_passive/stage_shared_controller.py'
+      - 'transports/mv3_passive/test_stage_shared_controller.py'
+      - 'transports/mv3_passive/self_address.js'
+      - 'transports/mv3_passive/test_self_address.cjs'
       - 'test_cc_shared_transport.py'
       - 'cc_requests.py'
       - 'agent_control.py'
@@ -44,7 +50,11 @@ jobs:
       - name: C2 canonical renderer integration on shared candidate
         run: python -B -m unittest -v test_c2_self_hosting_renderer
       - name: Shared fixture monitor self-hosting cycle
-        run: python -B -m unittest -v test_self_hosting_monitor test_cc_shared_transport
+        run: python -B -m unittest -v test_self_hosting_monitor test_cc_shared_transport test_cc_receipt_source
+      - name: Accepted D2 controller staging contract on current allowlist
+        run: python -B -m unittest -v transports.mv3_passive.test_stage_shared_controller
+      - name: Accepted E inactive owner seam (synthetic browser API)
+        run: node --test transports/mv3_passive/test_self_address.cjs
       - name: Existing panel and budget actions on the same isolated Queue
         run: python -B -m unittest -v test_operator_panel
       - name: Existing fixture lifecycle regression on changed reservation boundary
