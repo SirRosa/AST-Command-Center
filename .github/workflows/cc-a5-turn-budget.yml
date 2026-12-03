@@ -10,6 +10,8 @@ on:
       - 'test_cc_shared_transport.py'
       - 'cc_requests.py'
       - 'agent_control.py'
+      - 'self_address.py'
+      - 'test_self_address.py'
       - 'send_message.py'
       - 'resume_agent.py'
       - 'chat_lifecycle.py'
@@ -46,7 +48,7 @@ jobs:
       - name: Existing panel and budget actions on the same isolated Queue
         run: python -B -m unittest -v test_operator_panel
       - name: Existing fixture lifecycle regression on changed reservation boundary
-        run: python -B -m unittest -v test_chat_lifecycle
+        run: python -B -m unittest -v test_chat_lifecycle test_self_address
       - name: Existing finite V017 controller on changed Queue with budget disabled
         run: python -B -m unittest -v transports.mv3_passive.test_temporary_controller_integration
   windows-regression:

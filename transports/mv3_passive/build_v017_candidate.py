@@ -64,6 +64,7 @@ SHARED_CORE = (
     "operator_panel.py",
     "resume_agent.py",
     "send_message.py",
+    "self_address.py",
     "telemetry_reporting.py",
     "turn_budget.py",
     "transports/cc_a2.py",

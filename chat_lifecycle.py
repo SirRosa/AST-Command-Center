@@ -303,6 +303,20 @@ def invalidate_resumes(c,project,agent):
         AND local_resume=1 AND state='QUEUED'""",(project,agent)).fetchone(),"orphan queued resume")
 
 
+def insert_generation(c,*,project,agent,request_id,generation,predecessor,role,label,bootstrap,
+            checkpoint,manifest_digest,checkpoint_id,checkpoint_seq,route,state,activated_seq):
+    now=time.time()
+    c.execute("""INSERT INTO cl_generations(generation,request_id,project,agent,predecessor,
+         role,label,bootstrap,checkpoint,manifest_digest,checkpoint_id,checkpoint_seq,
+         route_digest,state,activated_seq,created,changed)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+         (generation,request_id,project,agent,predecessor,role,label,canonical(bootstrap),
+          canonical(checkpoint) if checkpoint is not None else None,manifest_digest,
+          checkpoint_id,checkpoint_seq,route,state,activated_seq,now,now))
+    return public(row_by_request(c,request_id))
+
+
+
 @dataclass(frozen=True)
 class FixtureApproval:
     """Trusted explicit operator attestation in a controlled fixture only.
@@ -332,17 +346,8 @@ class ChatLifecycle:
         with self.q.db() as c:
             init(c)
 
-    def _insert(self,c,*,project,agent,request_id,generation,predecessor,role,label,bootstrap,
-                checkpoint,manifest_digest,checkpoint_id,checkpoint_seq,route,state,activated_seq):
-        now=time.time()
-        c.execute("""INSERT INTO cl_generations(generation,request_id,project,agent,predecessor,
-             role,label,bootstrap,checkpoint,manifest_digest,checkpoint_id,checkpoint_seq,
-             route_digest,state,activated_seq,created,changed)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-             (generation,request_id,project,agent,predecessor,role,label,canonical(bootstrap),
-              canonical(checkpoint) if checkpoint is not None else None,manifest_digest,
-              checkpoint_id,checkpoint_seq,route,state,activated_seq,now,now))
-        return public(row_by_request(c,request_id))
+    def _insert(self,c,**kwargs):
+        return insert_generation(c,**kwargs)
 
     def adopt(self,sources,*,project,agent,request_id,generation,role,label,bootstrap,
               expected_route_digest,operator_confirmed=False):
