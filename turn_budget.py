@@ -124,12 +124,25 @@ def consistent(c):
           AND (r.id IS NULL OR a.correlation IS NULL OR a.correlation!=r.correlation)
         LIMIT 1""").fetchone():
         return False
-    if c.execute("""SELECT 1 FROM cc_turn_reservations r
+    for r in c.execute("""SELECT r.*,a.id AS known_agent,t.role AS known_role FROM cc_turn_reservations r
         LEFT JOIN agents a ON a.project=r.project AND a.id=r.agent
         LEFT JOIN cc_turn_roles t ON t.project=r.project AND t.agent=r.agent
-        WHERE r.phase='ACTIVE' AND (a.id IS NULL OR t.role IS NULL OR t.role!=r.role)
-        LIMIT 1""").fetchone():
-        return False
+        WHERE r.phase='ACTIVE' AND (a.id IS NULL OR t.role IS NULL OR t.role!=r.role)"""):
+        # The sole exception to an already registered agent is a metadata-
+        # only initial lifecycle request, atomically reserved before a
+        # fixture bootstrap. No fake agent/URL/IDLE or separate registry.
+        if (r["known_agent"] is not None or r["known_role"] is not None
+                or r["event_id"] is not None or r["handoff_request"] is None
+                or r["task"]!="initial-bootstrap"
+                or r["correlation"]!=initial_correlation(r["handoff_request"])
+                or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone()):
+            return False
+        initial=c.execute("""SELECT role FROM cl_generations
+            WHERE project=? AND agent=? AND request_id=? AND predecessor IS NULL
+              AND route_digest IS NULL AND state IN ('PREPARED','UNCERTAIN')""",
+            (r["project"],r["agent"],r["handoff_request"])).fetchone()
+        if initial is None or r["role"] not in (("conductor",) if initial["role"]=="coordinator" else ("executor","tester")):
+            return False
     if c.execute("""SELECT 1 FROM events e LEFT JOIN cc_turn_reservations r
         ON r.event_id=e.id AND r.project=e.project AND r.agent=e.recipient AND r.phase='ACTIVE'
         WHERE e.state IN ('DISPATCHING','UNCERTAIN') AND r.id IS NULL LIMIT 1""").fetchone():
@@ -201,7 +214,10 @@ def fresh_correlation(c, project, agent, correlation, event_id):
 
 
 def has_uncertainty(c):
-    return c.execute("SELECT 1 FROM events WHERE state='UNCERTAIN' LIMIT 1").fetchone() is not None
+    if c.execute("SELECT 1 FROM events WHERE state='UNCERTAIN' LIMIT 1").fetchone():
+        return True
+    return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cl_generations'").fetchone()
+                and c.execute("SELECT 1 FROM cl_generations WHERE state='UNCERTAIN' LIMIT 1").fetchone())
 
 
 def can_reserve(c, project, agent, correlation, event_id):
@@ -434,6 +450,33 @@ def cancel_manual(q,c,project,agent,correlation,*,operator_confirmed_no_effect=F
     c.execute("INSERT INTO log(event,action) VALUES(?,?)",(correlation,"budget-manual-not-sent"))
 
 
+def initial_correlation(request_id):
+    return "cc-initial-"+hashlib.sha256(request_id.encode("utf-8")).hexdigest()
+
+
+def reserve_initial(c, project, agent, request_id, lifecycle_role, budget_role, watermark):
+    """Existing capacity ledger, initial fixture intent only.
+    Caller inserts matching PREPARED lifecycle row in the same transaction.
+    This does NOT authorize creation or any external action.
+    """
+    require(cap(c) and setting(c,"paused")=="1" and not latched(c)
+            and not has_uncertainty(c) and consistent(c) and within(c),
+            "initial bootstrap budget unavailable")
+    require(budget_role in (("conductor",) if lifecycle_role=="coordinator" else ("executor","tester")),
+            "initial bootstrap role mismatch")
+    require(not c.execute("SELECT 1 FROM project_pauses WHERE project=?",(project,)).fetchone(),"project paused")
+    require(not c.execute("SELECT 1 FROM agents WHERE project=? AND id=?",(project,agent)).fetchone()
+            and role_for(c,project,agent) is None and active(c,project,agent) is None,
+            "initial bootstrap identity already reserved")
+    n=counts(c)
+    require(sum(n.values())<cap(c) and n[budget_role]<LIMITS[budget_role],"turn budget full")
+    correlation=initial_correlation(request_id)
+    require(fresh_correlation(c,project,agent,correlation,None),"initial bootstrap already reserved")
+    c.execute("""INSERT INTO cc_turn_reservations(project,agent,role,correlation,task,event_id,claim_seq,phase,handoff_request)
+        VALUES(?,?,?,?,?,NULL,?,'ACTIVE',?)""",(project,agent,budget_role,correlation,"initial-bootstrap",watermark,request_id))
+    c.execute("INSERT INTO log(event,action) VALUES(?,?)",(request_id,"budget-initial-reserved"))
+
+
 def reserve_handoff(c, project, agent, request_id, lifecycle_role, task, watermark):
     """Fixture metadata reservation BEFORE any external successor preparation.
     PAUSED is mandatory for lifecycle preparation, not permission to send.
@@ -442,7 +485,7 @@ def reserve_handoff(c, project, agent, request_id, lifecycle_role, task, waterma
     if not cap(c):
         return
     require(setting(c,"paused")=="1" and not latched(c),"paused, service-clear handoff required")
-    require(consistent(c) and within(c) and active(c,project,agent) is None,"turn budget unavailable")
+    require(not has_uncertainty(c) and consistent(c) and within(c) and active(c,project,agent) is None,"turn budget unavailable")
     require(not c.execute("SELECT 1 FROM project_pauses WHERE project=?",(project,)).fetchone(),"project paused")
     role=role_for(c,project,agent)
     require(role in (("conductor",) if lifecycle_role=="coordinator" else ("executor","tester")),

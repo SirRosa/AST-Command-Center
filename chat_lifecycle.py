@@ -509,6 +509,23 @@ class ChatLifecycle:
         cc.require(operator_confirmed_no_external_effect is True,"explicit reconciliation required")
         with self.q.db() as c:
             row=row_by_request(c,request_id)
+            if row["predecessor"] is None and row["state"] in (*PENDING,"CANCELLED"):
+                # Initial fixture reservation has no registered agent yet.
+                # Preserve the immutable cancelled request/generation; no
+                # automatic replay or pretending a new route was installed.
+                from generation_ingress import deny_managed
+                deny_managed(c,row["project"])
+                cc.require(budget.setting(c,"paused")=="1" and row["route_digest"] is None
+                           and not c.execute("SELECT 1 FROM agents WHERE project=? AND id=?",(row["project"],row["agent"])).fetchone()
+                           and budget.role_for(c,row["project"],row["agent"]) is None
+                           and not any(related(c,row["project"],row["agent"])),"initial reservation not safely cancellable")
+                if row["state"]!="CANCELLED":
+                    r=budget.require_handoff(c,row["project"],row["agent"],request_id)
+                    cc.require(r is not None and r["task"]=="initial-bootstrap"
+                               and r["correlation"]==budget.initial_correlation(request_id),"initial reservation mismatch")
+                    c.execute("UPDATE cl_generations SET state='CANCELLED',changed=? WHERE request_id=?",(time.time(),request_id))
+                    budget.settle_handoff(c,row["project"],row["agent"],request_id,no_effect=True)
+                return public(row_by_request(c,request_id))
             safe_boundary(c,row["project"],row["agent"],handoff_request=request_id)
             cc.require(row["state"] in (*PENDING,"CANCELLED"),"cannot cancel committed handoff")
             previous=c.execute("SELECT * FROM cl_generations WHERE generation=? AND project=? AND agent=? AND state='ACTIVE'",

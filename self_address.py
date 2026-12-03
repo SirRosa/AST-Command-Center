@@ -122,21 +122,33 @@ def own_route(c, grant):
         return dict(UNKNOWN)
 
 
-def _initial_boundary(c, ticket):
+def _initial_boundary(c, ticket, *, pending=False):
     # Same registry and budget; no implicit downgrade of a managed project.
     deny_managed(c, ticket.project)
     cc.require(budget.setting(c, "paused") == "1" and not budget.latched(c),
                "SELF_ADDRESS_PAUSE_REQUIRED")
-    cc.require(1 <= budget.cap(c) <= 6 and budget.consistent(c) and budget.within(c),
+    cc.require(1 <= budget.cap(c) <= 6 and not budget.has_uncertainty(c)
+               and budget.consistent(c) and budget.within(c),
                "SELF_ADDRESS_BUDGET_UNAVAILABLE")
     cl.init(c)
     p, a = ticket.project, ticket.agent
-    cc.require(not c.execute("SELECT 1 FROM agents WHERE project=? AND id=?", (p, a)).fetchone()
-               and not c.execute("""SELECT 1 FROM cl_generations WHERE
-                 (project=? AND agent=?) OR request_id=? OR generation=?""",
-                 (p, a, ticket.request_id, ticket.generation)).fetchone(),
+    cc.require(not c.execute("SELECT 1 FROM agents WHERE project=? AND id=?", (p, a)).fetchone(),
                "SELF_ADDRESS_ALREADY_REGISTERED")
-    cc.require(budget.active(c, p, a) is None
+    if pending:
+        row=c.execute("""SELECT * FROM cl_generations WHERE project=? AND agent=?
+            AND request_id=? AND generation=? AND predecessor IS NULL AND state='PREPARED'
+            AND route_digest IS NULL""",(p,a,ticket.request_id,ticket.generation)).fetchone()
+        r=budget.require_handoff(c,p,a,ticket.request_id)
+        cc.require(row is not None and row["manifest_digest"]==ticket.manifest_digest
+                   and row["role"]==ticket.role and r is not None and r["role"]==ticket.budget_role
+                   and r["task"]=="initial-bootstrap" and r["correlation"]==budget.initial_correlation(ticket.request_id),
+                   "SELF_ADDRESS_INITIAL_RESERVATION_MISMATCH")
+    else:
+        cc.require(not c.execute("""SELECT 1 FROM cl_generations WHERE
+            (project=? AND agent=? AND state!='CANCELLED') OR request_id=? OR generation=?""",
+            (p,a,ticket.request_id,ticket.generation)).fetchone()
+            and budget.active(c,p,a) is None,"SELF_ADDRESS_ALREADY_REGISTERED")
+    cc.require(not c.execute("SELECT 1 FROM project_pauses WHERE project=?",(p,)).fetchone()
                and budget.role_for(c, p, a) is None
                and not c.execute("SELECT 1 FROM resource_locks WHERE project=? AND agent=?",
                                  (p, a)).fetchone()
@@ -147,8 +159,9 @@ def _initial_boundary(c, ticket):
 class InitialAddress:
     """One local owner's one-shot identity registration; no external send.
 
-    authorize_bootstrap(ticket): verify existing explicit grant and one-shot
-    ownership of this exact bootstrap request *before* any browser action.
+    authorize_bootstrap(ticket): read-only verification of the existing
+    explicit fixture grant; no action permitted by this callback. The
+    constructor records the exact one-shot ownership before returning.
     read_capture(ticket): obtain fresh paired exact-document evidence (private).
     confirm_completed(c,ticket,capture): independently revalidate the owner,
     immutable bootstrap receipt, actual completion/inactivity, absence of draft
@@ -156,17 +169,16 @@ class InitialAddress:
     It must be a read-only trusted local verifier, never an agent assertion or
     generic caller-supplied JSON. Missing verifier means no registration.
 
-    The current finite V017 does not supply these live sources. A5 owns wiring
-    and deployment. The owner must durably consume the bootstrap creation
-    attempt before external effects, and reconcile a crash without recreating
-    a chat. This class deliberately does not create a pending handoff row or a
-    second reservation: current budget consistency requires an existing agent
-    for handoff reservations. No successor cutover here; use existing lifecycle.
+    Explicit fixture-only construction: the current V017 has no live sources.
+    Use the same lifecycle PREPARED row and global capacity ledger, never a
+    placeholder agent. Unknown results retain the reservation and pause until
+    independent no-effect reconciliation; no automatic replay or cutover.
+    The metadata reservation is not a grant to create or contact a service.
     """
     def __init__(self, q, sources, *, project, agent, generation, request_id,
                  role, budget_role, label, bootstrap, authorize_bootstrap,
-                 read_capture, confirm_completed):
-        cc.require(type(q) is cc.Queue, "SELF_ADDRESS_LOCAL_OWNER_REQUIRED")
+                 read_capture, confirm_completed, fixture_only=False):
+        cc.require(fixture_only is True and type(q) is cc.Queue, "SELF_ADDRESS_FIXTURE_OWNER_REQUIRED")
         cc.require(all(callable(f) for f in (authorize_bootstrap, read_capture,
                    confirm_completed)), "SELF_ADDRESS_OWNER_UNAVAILABLE")
         cc.require((role == "coordinator" and budget_role == "conductor")
@@ -185,6 +197,15 @@ class InitialAddress:
             _initial_boundary(c, self.ticket)
         cc.require(authorize_bootstrap(self.ticket) is True,
                    "SELF_ADDRESS_BOOTSTRAP_NOT_AUTHORIZED")
+        with q.db() as c:
+            t=self.ticket
+            _initial_boundary(c,t)
+            budget.reserve_initial(c,t.project,t.agent,t.request_id,t.role,t.budget_role,cl.watermark(c))
+            cl.insert_generation(c,project=t.project,agent=t.agent,request_id=t.request_id,
+                generation=t.generation,predecessor=None,role=t.role,label=self._args["label"],
+                bootstrap=self._args["bootstrap"],checkpoint=None,manifest_digest=t.manifest_digest,
+                checkpoint_id=None,checkpoint_seq=None,route=None,state="PREPARED",activated_seq=None)
+            cc.require(budget.consistent(c) and budget.within(c),"SELF_ADDRESS_INITIAL_RESERVATION_INVALID")
         self._read_capture, self._confirm = read_capture, confirm_completed
         self._lock, self._used = threading.Lock(), False
 
@@ -193,6 +214,24 @@ class InitialAddress:
             cc.require(not self._used, "SELF_ADDRESS_ATTEMPT_CONSUMED")
             # Unknown or failed effect is never automatically retried.
             self._used = True
+        try:
+            return self._register()
+        except BaseException:
+            # Unknown or failed evidence must never release the reservation.
+            # A crash leaves PREPARED durably; explicit no-effect cancel is
+            # the only available reconciliation path in this fixture scope.
+            with self._q.db() as c:
+                t=self.ticket
+                row=c.execute("SELECT state FROM cl_generations WHERE request_id=? AND generation=?",
+                              (t.request_id,t.generation)).fetchone()
+                if row is not None and row["state"]=="PREPARED":
+                    budget.require_handoff(c,t.project,t.agent,t.request_id)
+                    c.execute("UPDATE cl_generations SET state='UNCERTAIN',changed=? WHERE request_id=?",
+                              (time.time(),t.request_id))
+                    c.execute("UPDATE settings SET value='1' WHERE key='paused'")
+            raise
+
+    def _register(self):
         t = self.ticket
         digest, event = cl.verify(self._sources, **self._args)
         cc.require(event is None and digest == t.manifest_digest,
@@ -201,26 +240,26 @@ class InitialAddress:
         url = candidate.route
         rd = route_digest(url)
         with self._q.db() as c:
-            _initial_boundary(c, t)
+            _initial_boundary(c, t, pending=True)
             before = c.total_changes
             cc.require(_fresh(candidate.observed_at_ms, int(time.time()*1000))
                        and self._confirm(c, t, candidate) is True,
                        "SELF_ADDRESS_COMPLETION_UNVERIFIED")
             cc.require(c.total_changes == before, "SELF_ADDRESS_VERIFIER_MUTATED_QUEUE")
             # Check again after the verifier; it must not mutate the queue.
-            _initial_boundary(c, t)
+            _initial_boundary(c, t, pending=True)
             cc.require(_fresh(candidate.observed_at_ms, int(time.time()*1000)),
                        "SELF_ADDRESS_CAPTURE_EXPIRED")
             cc.require(not c.execute("SELECT 1 FROM agents WHERE url=?", (url,)).fetchone()
                        and not c.execute("SELECT 1 FROM cl_generations WHERE route_digest=?",
                                          (rd,)).fetchone(), "SELF_ADDRESS_ROUTE_COLLISION")
             c.execute("INSERT INTO agents VALUES(?,?,?,'IDLE',NULL)", (t.project,t.agent,url))
+            changed=c.execute("""UPDATE cl_generations SET route_digest=?,state='ACTIVE',activated_seq=?,changed=?
+                WHERE request_id=? AND generation=? AND state='PREPARED'""",
+                (rd,cl.watermark(c),time.time(),t.request_id,t.generation))
+            cc.require(changed.rowcount==1,"SELF_ADDRESS_INITIAL_RESERVATION_MISMATCH")
+            budget.settle_handoff(c,t.project,t.agent,t.request_id)
             budget.set_role(c, t.project, t.agent, t.budget_role)
-            cl.insert_generation(c, project=t.project, agent=t.agent,
-                request_id=t.request_id, generation=t.generation, predecessor=None,
-                role=t.role, label=self._args["label"], bootstrap=self._args["bootstrap"],
-                checkpoint=None, manifest_digest=t.manifest_digest, checkpoint_id=None,
-                checkpoint_seq=None, route=rd, state="ACTIVE", activated_seq=cl.watermark(c))
             cc.require(cl.resolve_generation(c,t.project,t.agent,rd)==t.generation
                        and budget.consistent(c) and budget.within(c),
                        "SELF_ADDRESS_REGISTRY_INVARIANT")

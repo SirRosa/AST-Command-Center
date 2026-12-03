@@ -45,7 +45,7 @@ class InitialTests(unittest.TestCase):
                     request_id="initial-new", role="worker", budget_role="executor",
                     label="New worker", bootstrap=self.ref,
                     authorize_bootstrap=self.authorize, read_capture=self.raw,
-                    confirm_completed=self.confirm)
+                    confirm_completed=self.confirm,fixture_only=True)
         return sa.InitialAddress(self.q, self.h.sources, **{**args, **kw})
 
     def grant(self, route=ROUTE, **kw):
@@ -59,18 +59,34 @@ class InitialTests(unittest.TestCase):
         with self.q.db() as c:
             return sa.own_route(c, grant or self.grant())
 
-    def missing(self):
+    def missing(self, pending=None):
         with self.q.db() as c:
             self.assertIsNone(c.execute("SELECT 1 FROM agents WHERE project=? AND id='New'",
                                         (fixture.P,)).fetchone())
-            self.assertIsNone(c.execute("SELECT 1 FROM cl_generations WHERE generation='gen-new'").fetchone())
+            row=c.execute("SELECT state FROM cl_generations WHERE generation='gen-new'").fetchone()
+            if pending is None:
+                self.assertIsNone(row)
+                self.assertIsNone(budget.active(c,fixture.P,"New"))
+            else:
+                self.assertEqual(row["state"],pending)
+                reservation=budget.active(c,fixture.P,"New")
+                if pending=="CANCELLED":
+                    self.assertIsNone(reservation)
+                else:
+                    self.assertEqual(reservation["handoff_request"],"initial-new")
+                    self.assertEqual(reservation["role"],"executor")
+                    self.assertEqual(reservation["task"],"initial-bootstrap")
             self.assertIsNone(budget.role_for(c, fixture.P, "New"))
+            self.assertTrue(budget.consistent(c))
 
     def test_initial_atomic_registration_and_authenticated_status(self):
         self.assertEqual(self.own(), sa.UNKNOWN)
         instance = self.make()
-        self.missing()
+        self.missing("PREPARED")
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.assertEqual(self.own(),sa.UNKNOWN)
         result = instance.register()
+        self.assertEqual(self.q.turn_budget_status()["active"],0)
         self.assertEqual(result["status"], "BOUND")
         self.assertEqual(result["generation"], "gen-new")
         self.assertEqual(result, self.own())
@@ -107,24 +123,25 @@ class InitialTests(unittest.TestCase):
 
     def test_missing_authority_and_wrong_role(self):
         for kw in ({"authorize_bootstrap":None}, {"read_capture":None},
-                   {"confirm_completed":None}, {"budget_role":"conductor"},
+                   {"confirm_completed":None}, {"budget_role":"conductor"}, {"fixture_only":False},
                    {"authorize_bootstrap":lambda _:False}):
             with self.subTest(kw=list(kw)), self.assertRaises(ValueError):
                 self.make(**kw)
         self.missing()
 
     def test_bad_capture_is_consumed(self):
+        instance=self.make(read_capture=lambda t:self.raw(t,route="https://example.invalid/"))
         for changes in ({"generation":"old"}, {"request_id":"other"},
                         {"challenge":"a"*32}, {"route":"https://example.invalid/"},
                         {"document_id":"bad"}, {"tab_id":True},
                         {"observed_at_ms":0}, {"observed_at_ms":int(time.time()*1000)+60000}):
-            with self.subTest(fields=list(changes)):
-                instance=self.make(read_capture=lambda t:self.raw(t,**changes))
-                with self.assertRaises(ValueError):
-                    instance.register()
-                with self.assertRaisesRegex(ValueError,"ATTEMPT_CONSUMED"):
-                    instance.register()
-                self.missing()
+            with self.subTest(fields=list(changes)),self.assertRaises(ValueError):
+                sa._capture(instance.ticket,self.raw(instance.ticket,**changes),int(time.time()*1000))
+        with self.assertRaises(ValueError):
+            instance.register()
+        with self.assertRaisesRegex(ValueError,"ATTEMPT_CONSUMED"):
+            instance.register()
+        self.missing("UNCERTAIN")
         self.confirm.assert_not_called()
 
     def test_no_completion_no_registration(self):
@@ -132,7 +149,7 @@ class InitialTests(unittest.TestCase):
         instance=self.make()
         with self.assertRaisesRegex(ValueError,"COMPLETION_UNVERIFIED"):
             instance.register()
-        self.missing()
+        self.missing("UNCERTAIN")
 
     def test_mutating_verifier_rolls_back(self):
         def mutate(c,t,capture):
@@ -141,7 +158,7 @@ class InitialTests(unittest.TestCase):
         instance=self.make(confirm_completed=mutate)
         with self.assertRaisesRegex(ValueError,"VERIFIER_MUTATED"):
             instance.register()
-        self.missing()
+        self.missing("UNCERTAIN")
         with self.q.db() as c:
             self.assertEqual(c.execute("SELECT COUNT(*) FROM log WHERE action='must-rollback'").fetchone()[0],0)
 
@@ -150,7 +167,7 @@ class InitialTests(unittest.TestCase):
         self.q.register(fixture.P,"Conflict",ROUTE)
         with self.assertRaisesRegex(ValueError,"ROUTE_COLLISION"):
             instance.register()
-        self.missing()
+        self.missing("UNCERTAIN")
         with self.q.db() as c:
             self.assertEqual(c.execute("SELECT id FROM agents WHERE url=?",(ROUTE,)).fetchone()[0],"Conflict")
 
@@ -159,14 +176,55 @@ class InitialTests(unittest.TestCase):
         self.q.record_service_limit()
         with self.assertRaisesRegex(ValueError,"PAUSE_REQUIRED"):
             instance.register()
-        self.missing()
+        self.missing("UNCERTAIN")
 
     def test_pinned_bootstrap_reverified(self):
         instance=self.make()
         with patch.object(cl,"verify",return_value=("b"*64,None)):
             with self.assertRaisesRegex(ValueError,"BOOTSTRAP_CHANGED"):
                 instance.register()
+        self.missing("UNCERTAIN")
+
+    def test_initial_bootstrap_occupies_capacity_and_survives_restart(self):
+        self.q.enable_turn_budget(1)
+        instance=self.make()
+        self.missing("PREPARED")
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.q=cc.Queue(self.q.path)
+        self.q.recover()
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
+        self.assertTrue(self.q.state()["paused"])
+        with self.assertRaises(ValueError):
+            self.make()
+        with self.assertRaises(ValueError):
+            self.q.register(fixture.P,"New",ROUTE)
+        self.q.pause(False)
+        with self.assertRaises(ValueError):
+            self.q.reserve_manual_turn(fixture.P,fixture.W,"T","other",operator_confirmed=True)
+        self.q.pause(True)
+        life=cl.ChatLifecycle(self.q,fixture=True)
+        with self.assertRaises(ValueError):
+            life.cancel("initial-new")
+        self.assertEqual(life.cancel("initial-new",operator_confirmed_no_external_effect=True)["state"],"CANCELLED")
+        self.missing("CANCELLED")
+        self.assertEqual(self.q.turn_budget_status()["active"],0)
+        with self.assertRaises(ValueError):
+            instance.register()
+        with self.assertRaises(ValueError):
+            self.make()
+
+    def test_full_budget_denies_initial_before_any_capture(self):
+        self.q.enable_turn_budget(1)
+        self.q.set_turn_role(fixture.P,fixture.W,"executor")
+        self.q.pause(False)
+        self.q.reserve_manual_turn(fixture.P,fixture.W,"T","other",operator_confirmed=True)
+        self.q.pause(True)
+        capture=Mock()
+        with self.assertRaisesRegex(ValueError,"turn budget full"):
+            self.make(read_capture=capture)
+        capture.assert_not_called()
         self.missing()
+        self.assertEqual(self.q.turn_budget_status()["active"],1)
 
     def test_wrong_grant_and_route_drift_unknown(self):
         instance=self.make()

@@ -110,6 +110,7 @@ class Queue:
             if old:
                 require(old["url"]==url,"agent already registered with different URL")
                 return
+            require(budget.active(c,project,agent) is None,"initial lifecycle reservation still active")
             c.execute("INSERT INTO agents VALUES(?,?,?,'IDLE',NULL)",(project,agent,url))
     def pause(self,paused):
         with self.db() as c:

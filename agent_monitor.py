@@ -181,7 +181,7 @@ class Monitor:
             if budget.paused(c):
                 return Tick("PAUSED")
             if (not budget.consistent(c) or not budget.within(c)
-                    or c.execute("SELECT 1 FROM events WHERE state='UNCERTAIN' LIMIT 1").fetchone()):
+                    or budget.has_uncertainty(c)):
                 c.execute("UPDATE settings SET value='1' WHERE key='paused'")
                 return Tick("RECONCILE_REQUIRED")
             expected=budget.fixture_completed(c)
