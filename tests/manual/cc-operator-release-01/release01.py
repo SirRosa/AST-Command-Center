@@ -5,7 +5,7 @@ Only the child created by this command, a new TemporaryDirectory and
 its own loopback listener may be accessed. No old installation.
 """
 import argparse
-import hashlib
+from contextlib import closing
 import http.client
 import json
 import msvcrt
@@ -175,7 +175,9 @@ def main():
             check(lock_available(lock),"own home lock not released")
             check(not (home/"operator.json").exists(),"unexpected config created")
             # Read ONLY the owned new DB after closure, no production path.
-            with sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True) as conn:
+            # sqlite3.Connection.__exit__ commits/rolls back but does not
+            # close its file handle. Close before Windows temp cleanup.
+            with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True)) as conn:
                 tables=("agents","events","resource_locks","cc_turn_reservations","notices")
                 counts={name:conn.execute("SELECT COUNT(*) FROM "+name).fetchone()[0] for name in tables}
                 paused=conn.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]
