@@ -25,6 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      # Run only this newly authorized Windows CLI cycle.
       - name: One ordinary pinned report CLI start
         shell: pwsh
         run: |
