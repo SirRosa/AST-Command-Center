@@ -1,0 +1,37 @@
+name: CC-OPERATOR-RELEASE-01 ordinary Windows cycle
+on:
+  push:
+    branches: [work/cc-a3-transport-poc]
+    paths:
+      - 'tests/manual/cc-operator-release-01/**'
+      - '.github/workflows/cc-operator-release-01.yml'
+permissions:
+  contents: read
+jobs:
+  ordinary-windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: release-card
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: fafc1390f594c2b446018a691f4a1de9372da1f1
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exact candidate ordinary start and release once
+        shell: pwsh
+        run: |
+          Write-Host "PACKAGE_SHA=$(git -C release-card rev-parse HEAD)"
+          if ((git -C release-card rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Package pin mismatch' }
+          python -B release-card/tests/manual/cc-operator-release-01/release01.py --checkout candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
