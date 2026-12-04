@@ -23,9 +23,11 @@ jobs:
         run: |
           Write-Host "TESTED_SHA=$(git rev-parse HEAD)"
           if ((git rev-parse HEAD) -ne '3dc6248ff553b56d5236c94051adacbaf9f43057') { throw 'pin mismatch' }
-          if ((git hash-object --no-filters tests/manual/cc-operator-release-01/release01.py) -ne 'fc6e387960e2f2facfc316cd4e8b3bd41ce33b90') { throw 'blob mismatch' }
+          if ((git rev-parse HEAD:tests/manual/cc-operator-release-01/release01.py) -ne 'fc6e387960e2f2facfc316cd4e8b3bd41ce33b90') { throw 'blob mismatch' }
           @'
           import ast
+          import hashlib
+          import subprocess
           from contextlib import closing
           import os
           from pathlib import Path
@@ -33,7 +35,10 @@ jobs:
           import sys
           import tempfile
           assert os.name == "nt" and sys.version_info[:2] == (3, 11)
-          tree = ast.parse(Path("tests/manual/cc-operator-release-01/release01.py").read_text(encoding="utf-8"))
+          raw = subprocess.check_output(["git","cat-file","blob","fc6e387960e2f2facfc316cd4e8b3bd41ce33b90"])
+          assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\x00"+raw).hexdigest()=="fc6e387960e2f2facfc316cd4e8b3bd41ce33b90"
+          print("EXACT_GIT_BLOB_VERIFIED",flush=True)
+          tree = ast.parse(raw.decode("utf-8"))
           # Extract only the exact corrected readback block; never import or execute the helper/main.
           blocks = [n for n in ast.walk(tree) if isinstance(n, ast.With) and
                     len(n.items)==1 and ast.unparse(n.items[0].context_expr) ==
