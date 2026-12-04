@@ -1,0 +1,34 @@
+name: CC-OPERATOR-REPORT-READ-01 source to manual panel
+on:
+  push:
+    branches: [work/cc-a3-transport-poc]
+    paths:
+      - 'closed_coop_report.py'
+      - 'tests/manual/cc-operator-report-read-01/**'
+      - '.github/workflows/cc-operator-report-read-01.yml'
+permissions:
+  contents: read
+jobs:
+  source-panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: test/cc-coop-report-01
+          fetch-depth: 5
+          path: pinned-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: One pinned source to ordinary MANUAL_ONLY panel
+        run: |
+          echo "TESTED_SHA=$(git -C candidate rev-parse HEAD)"
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C pinned-source rev-parse HEAD)" = "5ed344bdf3a44296ae13bd0b88f8b533d763d813"
+          PYTHONPATH="$PWD/candidate" python -B candidate/tests/manual/cc-operator-report-read-01/report_read01.py --source "$PWD/pinned-source"

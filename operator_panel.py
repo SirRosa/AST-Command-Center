@@ -37,7 +37,8 @@ def esc(value):
 
 class Operator:
     def __init__(self, home, fixture=False, *, fixture_adapter=None, fixture_sources=None,
-                 fixture_turn_end=None, fixture_lifecycle_clear=None, recipient_preview=None):
+                 fixture_turn_end=None, fixture_lifecycle_clear=None, recipient_preview=None,
+                 closed_report_trial=False):
         # Internal disposable-fixture injection only. No CLI, HTTP or
         # persisted setting enables external execution. Live stays closed.
         injected=any(x is not None for x in (fixture_adapter,fixture_sources,fixture_turn_end,fixture_lifecycle_clear))
@@ -60,6 +61,22 @@ class Operator:
                     "recipient preview requires an isolated manual fixture")
             require(not self.home.exists() or (self.home.is_dir() and not any(self.home.iterdir())),
                     "recipient preview requires a fresh fixture home")
+        # DEC-012: explicit internal one-pilot import, never CLI/config/HTTP.
+        # Only a fresh owned OS temp home with no existing Queue is admitted.
+        self._closed_report_trial = closed_report_trial is True
+        self._closed_report = None
+        self._closed_report_source = None
+        if self._closed_report_trial:
+            import tempfile
+            root = self.home.resolve()
+            require(fixture is False and not injected and recipient_preview is None,
+                    "closed report trial requires ordinary manual panel")
+            require(root.name == "home" and root.parent.parent == Path(tempfile.gettempdir()).resolve()
+                    and root.parent.name.startswith("cc-report-read-01-")
+                    and root.parent.is_dir()
+                    and (not root.exists() or (root.is_dir() and
+                         {p.name for p in root.iterdir()} <= {"operator.lock"})),
+                    "closed report trial requires fresh owned temp home")
         self._recipient_preview = recipient_preview
         self.home.mkdir(parents=True, exist_ok=True)
         self.fixture = fixture
@@ -314,6 +331,38 @@ class Operator:
         doc = body["document"]
         return "https://github.com/"+doc["repository"]+"/blob/"+doc["commit"]+"/"+quote(doc["path"],safe="/")
 
+    def import_closed_report(self, checkout, pin):
+        """One explicit, pinned local Git read, not an event or readiness source."""
+        from closed_coop_report import FINAL, read_closed_report
+        require(self._closed_report_trial and not self.fixture and not self._fixture_dispatch,
+                "closed report trial not enabled")
+        require(pin == FINAL, "closed report final pin mismatch")
+        source = Path(checkout).resolve(strict=True)
+        with self.lock:
+            require(self.runtime_status() == "MANUAL_ONLY" and self.config == {"sources": [], "voice_files": {}}
+                    and not self.config_path.exists(),
+                    "closed report trial requires empty manual configuration")
+            if self._closed_report is not None:
+                require(source == self._closed_report_source, "closed report source already fixed")
+                return self._closed_report
+            view = read_closed_report(source, pin)
+            self._closed_report = view
+            self._closed_report_source = source
+            return view
+
+    def render_closed_report(self):
+        with self.lock:
+            view = self._closed_report
+        if not self._closed_report_trial or view is None:
+            return ""
+        return "".join((
+            '<section id="closed-coop-report"><h2>Raport kooperacyjny GitHub (zamknięta próba DEC-010)</h2>',
+            '<p class="muted">Odrębne od deklaracji operatora. Wyłącznie odczyt przypiętego raportu; brak automatyzacji i dowodu gotowości platformy lub dostawy. Nie zwalnia kolejki.</p>',
+            '<p>Odbiorca: '+esc(view.recipient)+' · Zadanie: '+esc(view.task)+' · Korelacja: '+esc(view.correlation)+'</p>',
+            '<p>Historia: <strong>READY</strong> → <strong>ODEBRANE</strong> → <strong>GOTOWE</strong></p>',
+            '<p>Przydział zamknięty · <strong>ready=false</strong> · brak następnego przydziału.</p>',
+            '<p><a href="'+esc(view.result_link)+'" target="_blank" rel="noopener noreferrer">Przypięty wynik</a></p></section>'))
+
     def render_recipient_preview(self):
         if not self.fixture or self._fixture_dispatch or self._recipient_preview is None:
             return ""
@@ -420,6 +469,7 @@ class Operator:
             out.append('<section><h2>1. Aktywna rezerwacja: '+esc(current["id"])+'</h2><p>'+esc(current["project"]+" / "+current["recipient"])+' · '+self.chat(current["url"])+'</p><p>Sprawdź, czy rozmowa nadal jest gotowa. Skopiuj wiadomość, wklej i wyślij samodzielnie. Nie wysyłaj ponownie, jeśli wynik jest niepewny. W razie pauzy nie wysyłaj nowej wiadomości.</p><textarea id="message" readonly>'+esc(self.q.render_prompt(json.loads(current["body"])))+'</textarea><button type="button" id="copy">Kopiuj wiadomość</button>'+f("finish",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Deklaracja operatora: sprawdziłem wynik ręcznej czynności (nie jest to niezależny dowód odbioru ani końca tury)</label>'+''.join(b(t,primary=(v=="SENT"),name="outcome",value=v) for v,t in [("SENT","Wysłano"),("NOT_SENT","Na pewno nie wysłano"),("UNCERTAIN","Niepewne")]),event=current["id"],lease=current["lease"])+'</section>')
         if self._recipient_preview is not None:
             out.append(self.render_recipient_preview())
+        out.append(self.render_closed_report())
         out.append('<section><h2>2. Kolejka i rekoncyliacja</h2><div class="scroll"><table><thead><tr><th>Zdarzenie / typ</th><th>Odbiorca</th><th>Stan</th><th>Operacja</th></tr></thead><tbody>')
         active = [e for e in reversed(events) if e["state"] not in ("DELIVERED","RECORDED")]
         visible = active + [e for e in events if e["state"] in ("DELIVERED","RECORDED")][:30]
