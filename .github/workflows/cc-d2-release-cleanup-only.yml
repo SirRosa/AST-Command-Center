@@ -1,0 +1,86 @@
+name: CC-D2 release SQLite cleanup only
+on:
+  push:
+    branches: [work/cc-d2-transport-verification]
+    paths:
+      - .github/workflows/cc-d2-release-cleanup-only.yml
+permissions:
+  contents: read
+jobs:
+  cleanup-only:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3dc6248ff553b56d5236c94051adacbaf9f43057
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pinned readback block only, no panel
+        shell: pwsh
+        run: |
+          Write-Host "TESTED_SHA=$(git rev-parse HEAD)"
+          if ((git rev-parse HEAD) -ne '3dc6248ff553b56d5236c94051adacbaf9f43057') { throw 'pin mismatch' }
+          if ((git hash-object --no-filters tests/manual/cc-operator-release-01/release01.py) -ne 'fc6e387960e2f2facfc316cd4e8b3bd41ce33b90') { throw 'blob mismatch' }
+          @'
+          import ast
+          from contextlib import closing
+          import os
+          from pathlib import Path
+          import sqlite3
+          import sys
+          import tempfile
+          assert os.name == "nt" and sys.version_info[:2] == (3, 11)
+          tree = ast.parse(Path("tests/manual/cc-operator-release-01/release01.py").read_text(encoding="utf-8"))
+          # Extract only the exact corrected readback block; never import or execute the helper/main.
+          blocks = [n for n in ast.walk(tree) if isinstance(n, ast.With) and
+                    len(n.items)==1 and ast.unparse(n.items[0].context_expr) ==
+                    "closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True))"]
+          assert len(blocks)==1
+          block=blocks[0]
+          assert len(block.body)==3 and all(isinstance(n,ast.Assign) for n in block.body)
+          assert [ast.unparse(n.targets[0]) for n in block.body]==["tables","counts","paused"]
+          with tempfile.TemporaryDirectory(prefix="cc-d2-release-cleanup-") as work:
+              root=Path(work)
+              home=root/"home"
+              home.mkdir()
+              db=home/"operator-queue.sqlite3"
+              with closing(sqlite3.connect(db)) as seed:
+                  for name in ("agents","events","resource_locks","cc_turn_reservations","notices"):
+                      seed.execute("CREATE TABLE "+name+"(id INTEGER)")
+                  seed.execute("CREATE TABLE settings(key TEXT,value TEXT)")
+                  seed.execute("INSERT INTO settings VALUES('paused','1')")
+                  seed.commit()
+              # Old expression on the same owned DB: transaction context leaves handle open.
+              with sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True) as old:
+                  assert old.execute("SELECT value FROM settings").fetchone()==("1",)
+              assert old.execute("SELECT 1").fetchone()==(1,)
+              try:
+                  db.unlink()
+              except PermissionError as exc:
+                  print("OLD_CONTEXT_HANDLE_OPEN; DELETE_BLOCKED", "winerror="+str(exc.winerror), flush=True)
+              else:
+                  raise AssertionError("Windows delete unexpectedly succeeded with open old connection")
+              finally:
+                  old.close()
+              assert db.is_file()
+              # Exact corrected AST block from candidate, only stdlib and owned db.
+              env={"closing":closing,"sqlite3":sqlite3,"db":db}
+              exec(compile(ast.Module(body=[block],type_ignores=[]),"<pinned-readback-only>","exec"),env)
+              assert env["paused"]=="1" and env["counts"]==dict.fromkeys(("agents","events","resource_locks","cc_turn_reservations","notices"),0)
+              try:
+                  env["conn"].execute("SELECT 1")
+              except sqlite3.ProgrammingError:
+                  print("FIXED_CONNECTION_CLOSED",flush=True)
+              else:
+                  raise AssertionError("connection still usable")
+              db.unlink()
+              assert not db.exists()
+              print("OWN_DB_DELETED",flush=True)
+          assert not root.exists()
+          print("OWN_TEMP_DIRECTORY_DELETED; CLEANUP_ONLY_PASS; PANEL_STARTS=0",flush=True)
+          '@ | python -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (git status --porcelain) { throw 'checkout mutated' }
