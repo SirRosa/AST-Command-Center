@@ -26,6 +26,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      # Deliberately only this new integration, no previous suites.
       - name: One pinned source to ordinary MANUAL_ONLY panel
         run: |
           echo "TESTED_SHA=$(git -C candidate rev-parse HEAD)"
