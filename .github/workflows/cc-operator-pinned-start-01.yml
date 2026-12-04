@@ -1,0 +1,35 @@
+name: CC-OPERATOR-PINNED-START-01 Windows CLI
+on:
+  push:
+    branches: [work/cc-a3-transport-poc]
+    paths:
+      - 'tests/manual/cc-operator-pinned-start-01/**'
+      - '.github/workflows/cc-operator-pinned-start-01.yml'
+permissions:
+  contents: read
+jobs:
+  pinned-windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: test/cc-coop-report-01
+          fetch-depth: 5
+          path: pinned-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: One ordinary pinned report CLI start
+        shell: pwsh
+        run: |
+          Write-Host "TESTED_SHA=$(git -C candidate rev-parse HEAD)"
+          if ((git -C candidate rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Candidate pin mismatch' }
+          if ((git -C pinned-source rev-parse HEAD) -ne '5ed344bdf3a44296ae13bd0b88f8b533d763d813') { throw 'Source pin mismatch' }
+          python -B candidate/tests/manual/cc-operator-pinned-start-01/pinned_start01.py --candidate candidate --source pinned-source --tested-sha $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

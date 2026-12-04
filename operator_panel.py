@@ -38,7 +38,7 @@ def esc(value):
 class Operator:
     def __init__(self, home, fixture=False, *, fixture_adapter=None, fixture_sources=None,
                  fixture_turn_end=None, fixture_lifecycle_clear=None, recipient_preview=None,
-                 closed_report_trial=False):
+                 closed_report_trial=False, pinned_readonly=False):
         # Internal disposable-fixture injection only. No CLI, HTTP or
         # persisted setting enables external execution. Live stays closed.
         injected=any(x is not None for x in (fixture_adapter,fixture_sources,fixture_turn_end,fixture_lifecycle_clear))
@@ -61,9 +61,12 @@ class Operator:
                     "recipient preview requires an isolated manual fixture")
             require(not self.home.exists() or (self.home.is_dir() and not any(self.home.iterdir())),
                     "recipient preview requires a fresh fixture home")
-        # DEC-012: explicit internal one-pilot import, never CLI/config/HTTP.
+        # DEC-012/013: explicit one-pilot import; never config/HTTP.
         # Only a fresh owned OS temp home with no existing Queue is admitted.
         self._closed_report_trial = closed_report_trial is True
+        self._pinned_readonly = pinned_readonly is True
+        require(not self._pinned_readonly or self._closed_report_trial,
+                "pinned read-only requires closed report trial")
         self._closed_report = None
         self._closed_report_source = None
         if self._closed_report_trial:
@@ -243,6 +246,7 @@ class Operator:
             return self._action(f)
 
     def _action(self, f):
+        require(not self._pinned_readonly, "Pinned report is read-only.")
         a = f.get("action", "")
         # One writer of dispatch effects. A disposable fixture runtime may
         # not race the manual copy/settlement controls in this panel.
@@ -383,6 +387,26 @@ class Operator:
         return "".join(out)+'</section>'
 
     def render(self, message=""):
+        if self._pinned_readonly:
+            # No actionable ordinary controls or misleading next-task hints.
+            # Same renderer for the already validated, immutable projection.
+            paused, agents, events, _, _, _, guard, _ = self.snapshot(with_budget=True)
+            out = ['<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AST Command Center</title><style>'+CSS+'</style><main>',
+                   '<div class="header"><h1>AST Command Center · przypięty raport, tylko odczyt</h1><a href="/">Odśwież</a></div>',
+                   '<section><h2>Globalnie: '+("PAUSED" if paused else "RUNNING")+'</h2>',
+                   '<p class="muted">Runtime: '+esc(self.runtime_status())+' · live admission zamknięte.</p>',
+                   '<p>Brak źródeł zdarzeń i wysyłek. Dozwolone wyłącznie odczyt i zamknięcie.</p>']
+            if message:
+                out.append('<p role="status" class="alert">'+esc(message)+'</p>')
+            settled = (paused and guard["consistent"] and not guard["reservations"]
+                       and all(a["state"]=="IDLE" for a in agents)
+                       and not any(e["state"] in {"DISPATCHING","UNCERTAIN"} for e in events))
+            out.append(self.form("shutdown", '<label class="check"><input type="checkbox" name="checked" value="yes" required> Potwierdzam zatrzymanie panelu</label>'
+                                 +self.button("Zatrzymaj panel",disabled=not settled)))
+            out.append('</section>')
+            out.append(self.render_closed_report())
+            out.append('</main></html>')
+            return "".join(out)
         paused, agents, events, projects, locks, history, guard, assigned, candidate = self.snapshot(with_budget=True,with_next=True)
         with self.lock:
             sources = list(self.config["sources"])
@@ -569,6 +593,8 @@ def make_server(operator, port=PORT):
                     finally:
                         self.server.shutdown()
                     return
+                if operator._pinned_readonly:
+                    return self.respond(403, "Pinned report is read-only.")
                 operator.action(f)
                 return self.respond(200, operator.render("Operacja wykonana."))
             except ValueError as exc:
@@ -600,17 +626,69 @@ def exclusive_home(home):
                 raise RuntimeError("Panel already running for this data directory.") from None
         yield
 
+def pinned_start_paths(home, checkout):
+    """Validate before exclusive_home can create anything; no existing home.
+
+    Caller must supply the dedicated new home beneath an existing OS TEMP
+    namespace. Reject symlinks/junctions by comparing absolute and resolved
+    paths; require distinct non-overlapping source, code and home namespace.
+    """
+    import tempfile
+    require(home is not None and checkout is not None,
+            "Pinned report requires explicit home and checkout.")
+    temp = Path(tempfile.gettempdir()).resolve(strict=True)
+    home = Path(os.path.abspath(home))
+    source = Path(os.path.abspath(checkout))
+    code = Path(__file__).resolve().parent
+    require(home.name == "home" and home.parent.parent == temp
+            and home.parent.name.startswith("cc-report-read-01-")
+            and home.parent.is_dir() and home.parent.resolve(strict=True) == home.parent
+            and not home.exists() and not home.is_symlink()
+            and home.resolve() == home,
+            "Pinned report requires new dedicated OS TEMP home.")
+    require(source.is_dir() and source.resolve(strict=True) == source
+            and (source/".git").is_dir() and not (source/".git").is_symlink()
+            and (source/".git").resolve(strict=True) == source/".git",
+            "Pinned report requires a separate ordinary checkout.")
+    def overlaps(a,b):
+        return a == b or a in b.parents or b in a.parents
+    require(not overlaps(home.parent,source) and not overlaps(home.parent,code)
+            and not overlaps(source,code),
+            "Pinned report home, code and source must be separate.")
+    return home,source
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--home",type=Path,default=HOME/"operator")
+    parser.add_argument("--home",type=Path)
     parser.add_argument("--port",type=int,default=PORT)
     parser.add_argument("--open",action="store_true",help="Open browser only when explicitly launched by operator")
+    parser.add_argument("--closed-report-checkout",type=Path,
+                        help="Read-only isolated preview of the closed DEC-010 report")
+    parser.add_argument("--closed-report-pin",
+                        help="Exact full closed DEC-010 final SHA")
     args = parser.parse_args()
+    pinned = args.closed_report_checkout is not None or args.closed_report_pin is not None
+    if pinned:
+        from closed_coop_report import FINAL
+        require(args.closed_report_pin == FINAL and args.port == 0 and not args.open,
+                "Pinned report requires exact final pin, port 0 and no --open.")
+        args.home, args.closed_report_checkout = pinned_start_paths(args.home,args.closed_report_checkout)
+    elif args.home is None:
+        args.home = HOME/"operator"
     require(args.port != 8765, "Port 8765 is reserved for old POC.")
     with exclusive_home(args.home):
-        operator = Operator(args.home)
+        operator = Operator(args.home,closed_report_trial=pinned,pinned_readonly=pinned)
+        if pinned:
+            # Fail closed before make_server; no confirmed view or listener
+            # if origin, checkout, immutable pin, record or result is invalid.
+            operator.import_closed_report(args.closed_report_checkout,args.closed_report_pin)
+            print("PINNED_REPORT_IMPORTED "+args.closed_report_pin,flush=True)
         # Bind before recovery: an existing panel on this port must not be disrupted.
         with make_server(operator,args.port) as server:
+            if pinned:
+                require(server.server_port not in (0,8765,8876),
+                        "Pinned report acquired reserved port.")
             with operator.running():
                 url = f"http://127.0.0.1:{server.server_port}/"
                 print("AST Command Center — PAUSED — "+url,flush=True)
