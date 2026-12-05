@@ -25,6 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      # Only the new DEC-014 proof, not a prior acceptance suite.
       - name: One actual assignment read-only CLI
         shell: pwsh
         run: |
