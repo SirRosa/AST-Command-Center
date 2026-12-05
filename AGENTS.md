@@ -92,3 +92,19 @@ Clementine działa tylko po potwierdzeniu dostępności, zakresu i koordynacji z
 1. **Po konkretnym błędzie podejmij decyzję i działaj.** Ustal pierwszy potwierdzony problem oraz to, co ma działać. Jeśli następny krok jest znany i mieści się w mandacie, wykonaj go od razu; nie kończ na raporcie i nie czekaj na cykliczną kontrolę. Jeśli brakuje odpowiedzi, zadaj od razu jedno konkretne pytanie właściwemu wykonawcy, dyrygentowi albo niezależnemu recenzentowi. Po odpowiedzi podejmij decyzję i wykonaj potrzebny krok. Nie wstrzymuj niezależnej pracy.
 2. **Jeśli przeszkodę stworzyła nasza zasada, popraw zasadę, a nie buduj obejścia.** Wskaż pierwotny cel zasady i zweryfikuj, czy jest potrzebna do oczekiwanego wyniku. Jeśli jest arbitralna, błędna lub zastosowana poza swoim zakresem, popraw ją u źródła w granicach mandatu i zastosuj poprawioną zasadę od razu. Nie żądaj ponownej aprobaty rutynowej decyzji. Nie utrzymuj niesłusznej blokady, by móc raportować zgodność ze starą instrukcją.
 3. **Zamknij problem dowodem.** Zrób najkrótszą rozstrzygającą zmianę lub próbę, sprawdź jej efekt i przejdź do kolejnego otwartego kryterium. Status STOP bez próby naprawy, decyzji lub konkretnego pytania nie stanowi rozwiązania. Nie obchodź rzeczywistych odmów, ograniczeń dostępu, wymagań odbioru ani ochrony danych i aktywnych prób; w takim przypadku eskaluj dokładnie brakujący krok lub uprawnienie.
+
+
+## Powszechny obowiązek raportowania stanu — 2026-12-05
+
+Decyzja Pawła. Obowiązuje wszystkich agentów CC bez wyjątku (Dyrygentów, Wykonawców, Testerów, Nadzorców i następców), przy każdym rzeczywiście otrzymanym poleceniu, nie tylko w pilotażu. Jest to bieżąca zasada pracy, nie plan ani test offline.
+
+- **ODEBRANE:** natychmiast po otrzymaniu polecenia, przed rozpoczęciem pracy, zapisz i zatwierdź rzeczywisty wpis na GitHubie we własnym przypisanym folderze statusów.
+- **GOTOWE:** po ukończeniu pracy zapisz rzeczywisty wynik (link do commita) i status GOTOWE dla tego samego przydziału. Jawnie podaj READY=true, jeśli możesz przyjąć kolejne polecenie, albo READY=false, jeśli nie możesz.
+- **READY / BLOKER:** zgłaszaj również początkową gotowość i każdą istotną zmianę stanu; jeśli nie możesz ukończyć pracy, zapisz BLOKER z konkretną przyczyną i faktyczną gotowością. Nie deklaruj fikcyjnego odbioru ani ukończenia.
+- Każdy wpis identyfikuje agenta, projekt, zadanie i korelację (jeśli przydział już istnieje). Używaj własnego przypisanego folderu, osobnych niezmiennych wpisów i rzeczywistych commitów. Bez prywatnych adresów rozmów; nie zapisuj deklaracji w imieniu innych agentów. Brak potwierdzenia nie oznacza gotowości.
+- Nadawca po zweryfikowaniu jawnej gotowości odczekuje 15 sekund i przekazuje najwyżej jedno zadanie zgodnie z dostępnym slotem, właściwym odbiorcą oraz dozwoloną ścieżką. Nie wymagaj dodatkowego dowodu końca odpowiedzi w kontrakcie kooperacyjnym. Nie ponawiaj niepewnej wysyłki.
+- **Każda wiadomość między agentami, każdy przydział, odpowiedź, raport i handoff musi zawierać poniższą krótką stopkę.** Odbiorca stosuje i przekazuje ją dalej, również przy zmianie rozmowy lub następcy:
+
+> OBOWIĄZEK CC: po otrzymaniu polecenia zapisz ODEBRANE na GitHubie przed pracą; po zakończeniu zapisz wynik, GOTOWE i jawne READY=true/false; zgłaszaj zmiany stanu i BLOKER. Wpisy we własnym folderze z ID zadania i korelacją. Po READY: 15 s, najwyżej jedno zadanie. Dołącz tę zasadę do każdej wiadomości.
+
+Zastępuje wcześniejsze ograniczenie obowiązku raportowania do pilotażu lub projektowania offline w tasks/CC-GitHub-Ready-Queue.md. Nie zmienia historycznych wyników testów, nie włącza produkcji ani automatycznego transportu, nie nadaje uprawnień. Deklaracje są kooperacyjne, a nie niezależnym dowodem platformowym.
