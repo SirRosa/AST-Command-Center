@@ -1,0 +1,35 @@
+name: CC-MANUAL-NEXT-ACTUAL-01 actual assignment
+on:
+  push:
+    branches: [work/cc-a3-transport-poc]
+    paths:
+      - 'tests/manual/cc-manual-next-actual-01/**'
+      - '.github/workflows/cc-manual-next-actual-01.yml'
+permissions:
+  contents: read
+jobs:
+  actual-windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: cc-manual-next-actual-01
+          fetch-depth: 2
+          path: actual-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: One actual assignment read-only CLI
+        shell: pwsh
+        run: |
+          Write-Host "TESTED_SHA=$(git -C candidate rev-parse HEAD)"
+          if ((git -C candidate rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Candidate pin mismatch' }
+          if ((git -C actual-source rev-parse HEAD) -ne '62f91663ba8240ab1d9a3234d88983f5fa19c31c') { throw 'Source pin mismatch' }
+          python -B candidate/tests/manual/cc-manual-next-actual-01/actual_task01.py --candidate candidate --source actual-source --tested-sha $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

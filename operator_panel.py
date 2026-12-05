@@ -38,7 +38,7 @@ def esc(value):
 class Operator:
     def __init__(self, home, fixture=False, *, fixture_adapter=None, fixture_sources=None,
                  fixture_turn_end=None, fixture_lifecycle_clear=None, recipient_preview=None,
-                 closed_report_trial=False, pinned_readonly=False):
+                 closed_report_trial=False, pinned_readonly=False, actual_task_trial=False):
         # Internal disposable-fixture injection only. No CLI, HTTP or
         # persisted setting enables external execution. Live stays closed.
         injected=any(x is not None for x in (fixture_adapter,fixture_sources,fixture_turn_end,fixture_lifecycle_clear))
@@ -65,11 +65,17 @@ class Operator:
         # Only a fresh owned OS temp home with no existing Queue is admitted.
         self._closed_report_trial = closed_report_trial is True
         self._pinned_readonly = pinned_readonly is True
-        require(not self._pinned_readonly or self._closed_report_trial,
-                "pinned read-only requires closed report trial")
+        self._actual_task_trial = actual_task_trial is True
+        require(not (self._closed_report_trial and self._actual_task_trial),
+                "pinned preview modes are exclusive")
+        require(not self._pinned_readonly or self._closed_report_trial or self._actual_task_trial,
+                "pinned read-only requires a pinned trial")
+        require(not self._actual_task_trial or self._pinned_readonly,
+                "actual task trial requires read-only")
         self._closed_report = None
         self._closed_report_source = None
-        if self._closed_report_trial:
+        self._actual_task = None
+        if self._closed_report_trial or self._actual_task_trial:
             import tempfile
             root = self.home.resolve()
             require(fixture is False and not injected and recipient_preview is None,
@@ -354,6 +360,33 @@ class Operator:
             self._closed_report_source = source
             return view
 
+    def import_actual_task(self, checkout, pin):
+        from actual_task_preview import read_actual_task
+        require(self._actual_task_trial and self._pinned_readonly and not self.fixture
+                and not self._fixture_dispatch, "actual task trial not enabled")
+        with self.lock:
+            require(self._actual_task is None and self.runtime_status()=="MANUAL_ONLY"
+                    and self.config=={"sources": [], "voice_files": {}}
+                    and not self.config_path.exists(),
+                    "actual task requires one import in empty manual configuration")
+            self._actual_task = read_actual_task(checkout,pin)
+
+    def render_actual_task(self):
+        with self.lock:
+            e = self._actual_task
+        if not self._actual_task_trial or e is None:
+            return ""
+        return "".join((
+            '<section id="actual-task-preview"><h2>Aktualny przypięty przydział (DEC-014)</h2>',
+            '<p>Projekt: '+esc(e["project_id"])+' · Nadawca: '+esc(e["sender"])+' → Odbiorca logiczny: '+esc(e["recipient"])+'</p>',
+            '<p>Zdarzenie: '+esc(e["event_id"])+' · Zadanie: '+esc(e["task_id"])+' · Korelacja: '+esc(e["correlation_id"])+'</p>',
+            '<p>Stan przydziału: <strong>PRZYDZIELONE</strong> (TASK_ASSIGNED v2)</p>',
+            '<p>READY: <strong>BRAK POTWIERDZENIA</strong></p>',
+            '<p>ODEBRANE: <strong>BRAK POTWIERDZENIA</strong></p>',
+            '<p>GOTOWE: <strong>BRAK POTWIERDZENIA</strong></p>',
+            '<p><a href="'+esc(self.document_link(e))+'" target="_blank" rel="noopener noreferrer">Przypięty dokument zadania</a></p>',
+            '<p class="muted">Tylko podgląd źródła. Nie potwierdza doręczenia ani gotowości rozmowy; nie rezerwuje kolejki i nie wysyła wiadomości.</p></section>'))
+
     def render_closed_report(self):
         with self.lock:
             view = self._closed_report
@@ -392,7 +425,7 @@ class Operator:
             # Same renderer for the already validated, immutable projection.
             paused, agents, events, _, _, _, guard, _ = self.snapshot(with_budget=True)
             out = ['<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AST Command Center</title><style>'+CSS+'</style><main>',
-                   '<div class="header"><h1>AST Command Center · przypięty raport, tylko odczyt</h1><a href="/">Odśwież</a></div>',
+                   '<div class="header"><h1>AST Command Center · '+("przypięty przydział" if self._actual_task_trial else "przypięty raport")+', tylko odczyt</h1><a href="/">Odśwież</a></div>',
                    '<section><h2>Globalnie: '+("PAUSED" if paused else "RUNNING")+'</h2>',
                    '<p class="muted">Runtime: '+esc(self.runtime_status())+' · live admission zamknięte.</p>',
                    '<p>Brak źródeł zdarzeń i wysyłek. Dozwolone wyłącznie odczyt i zamknięcie.</p>']
@@ -404,7 +437,7 @@ class Operator:
             out.append(self.form("shutdown", '<label class="check"><input type="checkbox" name="checked" value="yes" required> Potwierdzam zatrzymanie panelu</label>'
                                  +self.button("Zatrzymaj panel",disabled=not settled)))
             out.append('</section>')
-            out.append(self.render_closed_report())
+            out.append(self.render_actual_task() if self._actual_task_trial else self.render_closed_report())
             out.append('</main></html>')
             return "".join(out)
         paused, agents, events, projects, locks, history, guard, assigned, candidate = self.snapshot(with_budget=True,with_next=True)
@@ -667,9 +700,20 @@ def main():
                         help="Read-only isolated preview of the closed DEC-010 report")
     parser.add_argument("--closed-report-pin",
                         help="Exact full closed DEC-010 final SHA")
+    parser.add_argument("--actual-task-checkout",type=Path,
+                        help="Read-only isolated preview of the DEC-014 assignment")
+    parser.add_argument("--actual-task-pin",help="Exact full DEC-014 assignment SHA")
     args = parser.parse_args()
-    pinned = args.closed_report_checkout is not None or args.closed_report_pin is not None
-    if pinned:
+    closed = args.closed_report_checkout is not None or args.closed_report_pin is not None
+    actual = args.actual_task_checkout is not None or args.actual_task_pin is not None
+    require(not (closed and actual), "Pinned preview modes are exclusive.")
+    pinned = closed or actual
+    if actual:
+        from actual_task_preview import PIN
+        require(args.actual_task_pin == PIN and args.port == 0 and not args.open,
+                "Actual task requires exact pin, port 0 and no --open.")
+        args.home, args.actual_task_checkout = pinned_start_paths(args.home,args.actual_task_checkout)
+    elif closed:
         from closed_coop_report import FINAL
         require(args.closed_report_pin == FINAL and args.port == 0 and not args.open,
                 "Pinned report requires exact final pin, port 0 and no --open.")
@@ -678,8 +722,12 @@ def main():
         args.home = HOME/"operator"
     require(args.port != 8765, "Port 8765 is reserved for old POC.")
     with exclusive_home(args.home):
-        operator = Operator(args.home,closed_report_trial=pinned,pinned_readonly=pinned)
-        if pinned:
+        operator = Operator(args.home,closed_report_trial=closed,pinned_readonly=pinned,
+                            actual_task_trial=actual)
+        if actual:
+            operator.import_actual_task(args.actual_task_checkout,args.actual_task_pin)
+            print("ACTUAL_TASK_IMPORTED "+args.actual_task_pin,flush=True)
+        elif closed:
             # Fail closed before make_server; no confirmed view or listener
             # if origin, checkout, immutable pin, record or result is invalid.
             operator.import_closed_report(args.closed_report_checkout,args.closed_report_pin)
