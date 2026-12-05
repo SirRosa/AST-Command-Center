@@ -1,0 +1,48 @@
+name: CC cooperative queue and manual release
+on:
+  push:
+    branches: [work/cc-main]
+    paths:
+      - '**.py'
+      - '.gitattributes'
+      - '.github/workflows/cc-main-cooperative.yml'
+      - 'COOPERATIVE.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -B -m unittest -v test_cooperative test_command_center test_operator_panel test_turn_budget test_cc_requests test_c2_self_hosting_renderer test_cc_shared_transport
+  manual-release:
+    needs: regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build exact-commit manual-only distribution
+        run: |
+          git archive --format=zip --output=cc-manual-cooperative.zip "$GITHUB_SHA" Start-Command-Center.cmd OPERATOR.md COOPERATIVE.md README.md AGENTS.md EVENT-PROTOCOL.md DESKTOP-PROTOCOL.md actual_task_preview.py agent_control.py agent_monitor.py cc_monitor_adapter.py cc_mv3_bridge.py cc_receipt_source.py cc_requests.py cc_shared_transport.py chat_lifecycle.py closed_coop_report.py command_center.py cooperative.py context_telemetry.py desktop_control.py generation_ingress.py generation_turns.py operator_panel.py recipient_preview.py resume_agent.py self_address.py send_message.py telemetry_reporting.py turn_budget.py transports/cc_a2.py transports/mv3_registered/bridge.py transports/mv3_roundtrip/bridge.py
+          python -m zipfile -t cc-manual-cooperative.zip
+          python -c "import zipfile,os; z=zipfile.ZipFile('cc-manual-cooperative.zip'); assert z.comment.decode().strip()==os.environ['GITHUB_SHA']; z.extractall('manual-release')"
+          cd manual-release
+          python -B -c "import cooperative, command_center, operator_panel, cc_shared_transport; print('Manual release imports OK')"
+          cd ..
+          sha256sum cc-manual-cooperative.zip > cc-manual-cooperative.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cc-manual-cooperative-${{ github.sha }}
+          path: |
+            cc-manual-cooperative.zip
+            cc-manual-cooperative.sha256

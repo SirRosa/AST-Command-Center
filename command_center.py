@@ -46,6 +46,7 @@ class Queue:
     def __init__(self,path,*,reference_format="url"):
         require(reference_format in ("url","plain"),"invalid reference format")
         self.path=path
+        self.coop_session=secrets.token_hex(16)
         self._reference_format=reference_format
         with self.db() as c:
             # executescript would implicitly commit BEGIN IMMEDIATE before
@@ -72,6 +73,8 @@ class Queue:
                 c.execute("ALTER TABLE events ADD COLUMN local_resume INTEGER NOT NULL DEFAULT 0")
             c.execute("CREATE TABLE IF NOT EXISTS notices(event TEXT,kind TEXT,PRIMARY KEY(event,kind))")
             budget.init(c)
+            from cooperative import init
+            init(c)
     def render_prompt(self,e):
         """One canonical renderer for claim and exact authorization readback."""
         return prompt(e,reference_format=self._reference_format)
@@ -233,6 +236,8 @@ class Queue:
                 if not eligible(c,candidate):continue
             elif _fixture_turn:continue
             if available is not None and candidate["url"] not in available:continue
+            from cooperative import eligible
+            if not eligible(c,self,candidate):continue
             if candidate["local_resume"]:
                 from cc_requests import resume_claim_allowed
                 if not resume_claim_allowed(c,candidate,fixture,resume_observation,resume_lifecycle_clear,resume_max_age):continue
@@ -255,6 +260,8 @@ class Queue:
             e=json.loads(row["body"]); lease=secrets.token_hex(24)
             watermark=c.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
             budget.reserve(c,row["project"],row["recipient"],e["correlation_id"],e["task_id"],row["id"],watermark)
+            from cooperative import consume
+            consume(c,row)
             attempt=None
             if _fixture_turn:
                 from generation_turns import record_claim
@@ -382,18 +389,22 @@ def prompt(e,*,reference_format="url"):
         # Validated event fields retain the same exact immutable document.
         # Avoid automatic rich-link widgets in the browser composer.
         reference=f"repozytorium: {d['repository']}; commit: {d['commit']}; ścieżka: {d['path']}"
+    footer="\nOBOWIĄZEK CC: przed pracą zapisz ODEBRANE na GitHubie; po pracy wynik, GOTOWE i jawne READY=true/false; zgłaszaj BLOKER. Osobne niezmienne pliki status/<agent>/<task>/<unikalne-ID>.json, z project, agent, task_id, correlation, status, READY. GOTOWE: result_commit, result_path; BLOKER: reason. Po READY: 15 s, najwyżej jedno zadanie. Dołącz tę zasadę do każdej wiadomości."
     if e["type"]=="RESUME_LOCAL":
-        return f"AST Command Center | RESUME | {e['event_id']}\nProjekt: {e['project_id']}; agent: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nKontynuuj wyłącznie niedokończone autoryzowane zadanie według checkpointu: {reference}\nPrzestrzegaj bieżących decyzji i ograniczeń usługi. Zapisz kolejny checkpoint lub raport i zakończ turę."
-    return f"AST Command Center | {e['type']} | {e['event_id']}\nProjekt: {e['project_id']}; nadawca: {e['sender']}; adresat: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nOdczytaj wskazany dokument przez GitHub: {reference}\nWykonaj tylko autoryzowany zakres. Zapisz raport i zdarzenie zgodnie z kontraktem projektu (release_correlation_id = identyfikator kończonej tury, nie kolejnego zadania), a następnie zakończ turę. Nie nasłuchuj."
+        return f"AST Command Center | RESUME | {e['event_id']}\nProjekt: {e['project_id']}; agent: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nKontynuuj wyłącznie niedokończone autoryzowane zadanie według checkpointu: {reference}\nPrzestrzegaj bieżących decyzji i ograniczeń usługi. Zapisz kolejny checkpoint lub raport i zakończ turę."+footer
+    return f"AST Command Center | {e['type']} | {e['event_id']}\nProjekt: {e['project_id']}; nadawca: {e['sender']}; adresat: {e['recipient']}; zadanie: {e['task_id']}; correlation_id: {e['correlation_id']}.\nOdczytaj wskazany dokument przez GitHub: {reference}\nWykonaj tylko autoryzowany zakres. Zapisz raport i zdarzenie zgodnie z kontraktem projektu (release_correlation_id = identyfikator kończonej tury, nie kolejnego zadania), a następnie zakończ turę. Nie nasłuchuj."+footer
 
 def git(path,*args):
     env=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="Never")
     return subprocess.check_output(["git","-C",str(path),*args],stderr=subprocess.DEVNULL,timeout=30,env=env).decode("utf-8").strip()
 
+def valid_branch(branch):
+    return (isinstance(branch,str) and len(branch)<=160 and all(ID.fullmatch(p) and not p.endswith((".lock",".")) and ".." not in p for p in branch.split("/")))
+
 def fetch_source(source):
     path=Path(source["checkout"]); repo=source["repository"]; branch=source.get("branch","main")
     project=source["project"]; prefix=source.get("event_directory","events")
-    require(REPO.fullmatch(repo) and ID.fullmatch(branch) and ID.fullmatch(project),"invalid source")
+    require(REPO.fullmatch(repo) and valid_branch(branch) and ID.fullmatch(project),"invalid source")
     require(re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*",prefix),"invalid event directory")
     allowed=source.get("allowed_event_ids")
     require(allowed is None or (isinstance(allowed,list) and all(isinstance(x,str) and ID.fullmatch(x) for x in allowed)),"invalid event allowlist")
@@ -428,7 +439,12 @@ def read_source_event(context, f, commit=None):
     return e
 
 def poll(q,source):
-    context=fetch_source(source)
+    try:
+        context=fetch_source(source)
+    except (ValueError,subprocess.SubprocessError,OSError,KeyError,TypeError):
+        from cooperative import invalidate
+        invalidate(q,source["project"])
+        raise
     path,repo,project,prefix,allowed,head=context
     files=git(path,"ls-tree","-r","--name-only",head,prefix+"/").splitlines()
     events=[]; rejected=0; accepted=0; duplicate=0; admission_required=0
@@ -456,6 +472,9 @@ def poll(q,source):
             else:duplicate+=1
         except (ValueError,subprocess.SubprocessError,KeyError,TypeError):rejected+=1
     result={"head":head,"accepted":accepted,"duplicates":duplicate,"rejected":rejected}
+    from cooperative import poll as poll_cooperative
+    reports=poll_cooperative(q,source,context)
+    if reports is not None:result["cooperative"]=reports
     with q.db() as c:
         from generation_ingress import managed
         if managed(c,project):result["admission_required"]=admission_required

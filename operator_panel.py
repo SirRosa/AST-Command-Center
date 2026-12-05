@@ -11,9 +11,9 @@ import threading
 import time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
-from command_center import HOME, ID, REPO, Queue, git, poll, require, play_notices
+from command_center import HOME, ID, REPO, Queue, git, poll, require, play_notices, valid_branch
 import turn_budget as budget
 from agent_monitor import Monitor, QueueResumeHooks, Tick
 
@@ -122,7 +122,7 @@ class Operator:
         tmp.replace(self.config_path)
 
     def source(self, project, repo, branch, directory):
-        require(bool(ID.fullmatch(project) and REPO.fullmatch(repo) and ID.fullmatch(branch)), "Nieprawidłowy projekt, repozytorium lub gałąź.")
+        require(bool(ID.fullmatch(project) and REPO.fullmatch(repo) and valid_branch(branch)), "Nieprawidłowy projekt, repozytorium lub gałąź.")
         import re
         require(bool(re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", directory)), "Nieprawidłowy katalog zdarzeń.")
         with self.lock:
@@ -148,6 +148,8 @@ class Operator:
                 try:
                     self.poll_status[src["project"]] = poll(self.q, src)
                 except (ValueError, subprocess.SubprocessError, OSError, KeyError, TypeError) as exc:
+                    from cooperative import invalidate
+                    invalidate(self.q,src["project"])
                     self.poll_status[src["project"]] = {"error": type(exc).__name__}
             if not self.fixture and self.config.get("voice_files"):
                 try:
@@ -165,7 +167,9 @@ class Operator:
                 now=time.monotonic()
                 if now>=next_poll:
                     self.poll_all()
-                    next_poll=time.monotonic()+30
+                    with self.q.db() as c:
+                        cooperative_enabled=c.execute("SELECT 1 FROM cc_coop_sources LIMIT 1").fetchone() is not None
+                    next_poll=time.monotonic()+(5 if cooperative_enabled else 30)
                 if self.stop.is_set():
                     break
                 tick=self.dispatcher.tick()
@@ -264,6 +268,13 @@ class Operator:
             self.q.register(f["project"], f["agent"], f["url"], self.fixture)
         elif a == "source":
             self.source(f["project"], f["repo"], f["branch"], f["directory"])
+        elif a == "cooperative-enable":
+            from cooperative import enable
+            require(not self.fixture and f.get("checked")=="yes","Potwierdź zaufanie do raportów projektu.")
+            with self.lock:
+                src=next((s for s in self.config["sources"] if s["project"]==f["project"]),None)
+                require(src is not None,"Brak źródła projektu.")
+                enable(self.q,src)
         elif a == "pause":
             self.q.pause(f["value"] == "1")
         elif a == "budget-enable":
@@ -446,11 +457,14 @@ class Operator:
             voice = dict(self.config.get("voice_files", {}))
             status = dict(self.poll_status)
         b, f, field = self.button, self.form, self.field
+        from cooperative import eligible as cooperative_eligible
+        with self.q.db() as c:
+            cooperative_blocked={e["id"] for e in events if e["state"]=="QUEUED" and not cooperative_eligible(c,self.q,e)}
         all_projects = sorted({a["project"] for a in agents} | {s["project"] for s in sources} | projects)
         current = next((e for e in events if e["state"] == "DISPATCHING"), None)
         out = ['<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AST Command Center</title><style>'+CSS+'</style><script src="/copy.js" defer></script><main>',
                '<div class="header"><h1>AST Command Center · panel ręczny</h1><a href="/">Odśwież</a></div>',
-               '<p class="muted">Tylko ręczne dostarczanie. Nie wysyła wiadomości do ChatGPT. Zdarzenia GitHub są sprawdzane co 30 s; odśwież widok przed kolejną wysyłką.</p>',
+               '<p class="muted">Tylko ręczne dostarczanie. Nie wysyła wiadomości do ChatGPT. Zdarzenia GitHub: co 30 s, po włączeniu raportów kooperacyjnych co 5 s. Odśwież widok przed wysyłką.</p>',
                '<section><div class="header"><h2>Globalnie: '+("PAUSED" if paused else "RUNNING")+'</h2>'+f("pause",b("Wznów" if paused else "Wstrzymaj",True,disabled=guard["service_limit_latched"]),value="0" if paused else "1")+f("poll",b("Sprawdź GitHub teraz"))+'</div>']
         out.append('<p class="muted">Runtime: '+esc(self.runtime_status())+' · live admission zamknięte.</p>')
         if message:
@@ -544,7 +558,10 @@ class Operator:
                         or role is None or guard["active"]>=guard["cap"]
                         or (role is not None and guard["roles"][role]>=budget.LIMITS[role])
                         or body["schema_version"]!=2)
+                disabled = disabled or e["id"] in cooperative_blocked
                 op = self.manual_claim_form(e,disabled=disabled)
+                if e["id"] in cooperative_blocked:
+                    op+='<span class="muted"> · oczekuje na świeże READY i 15 s.</span>'
             elif e["state"] == "UNCERTAIN":
                 op = self.chat(e["url"]) + f("reconcile",'<label class="check"><input type="checkbox" name="checked" value="yes" required> Deklaracja operatora: sprawdziłem rozmowę</label>'+b("Wysłano",disabled=not paused,name="outcome",value="SENT")+b("Nie wysłano",disabled=not paused,name="outcome",value="NOT_SENT"),event=e["id"])
             elif e["state"] == "BLOCKED":
@@ -564,7 +581,24 @@ class Operator:
         for s in sources:
             st = status.get(s["project"], {})
             out.append('<p>'+esc(s["project"]+" · "+s["repository"]+" · "+s["branch"]+"/"+s["event_directory"])+'<br><span class="muted">'+esc(json.dumps(st,ensure_ascii=False))+'</span></p>')
-        out.append(f("source",field("project","Projekt")+field("repo","owner/repo")+field("branch","Gałąź","main")+field("directory","Katalog zdarzeń","events")+b("Dodaj źródło (w pauzie)",True))+'</section>')
+        out.append(f("source",field("project","Projekt")+field("repo","owner/repo")+field("branch","Gałąź","main")+field("directory","Katalog zdarzeń","events")+b("Dodaj źródło (w pauzie)",True)))
+        with self.q.db() as c:
+            enabled={r["project"] for r in c.execute("SELECT project FROM cc_coop_sources")}
+            reports=[dict(r) for r in c.execute("""SELECT a.project,a.agent,a.state,a.task,a.correlation,a.report,
+                r.commit_sha,r.result_commit,r.result_path,s.repository FROM cc_coop_agents a
+                LEFT JOIN cc_coop_reports r ON r.project=a.project AND r.path=a.report
+                JOIN cc_coop_sources s ON s.project=a.project ORDER BY a.project,a.agent""")]
+        if enabled:
+            out.append('<p>Raporty kooperacyjne GitHub: '+esc(", ".join(sorted(enabled)))+' · 15 s, jedna rezerwacja na deklarację. Transport ręczny.</p>')
+            for report in reports:
+                base="https://github.com/"+report["repository"]+"/blob/"
+                links=""
+                if report["commit_sha"]:
+                    links+=' · <a target="_blank" rel="noopener noreferrer" href="'+esc(base+report["commit_sha"]+"/"+quote(report["report"],safe="/"))+'">Raport</a>'
+                if report["result_commit"] and report["result_path"]:
+                    links+=' · <a target="_blank" rel="noopener noreferrer" href="'+esc(base+report["result_commit"]+"/"+quote(report["result_path"],safe="/"))+'">Wynik</a>'
+                out.append('<p>'+esc(" / ".join(str(report[k] or "") for k in ("project","agent","state","task","correlation")))+links+'</p>')
+        out.append(f("cooperative-enable",field("project","Projekt")+check("Ufam kooperacyjnym raportom z tego źródła")+b("Włącz raporty READY (w pauzie)",disabled=not paused or not guard["enabled"]))+'</section>')
         out.append('<section><details><summary>Powiadomienia WAV (Clementine) i historia</summary>'+f("voice","".join(field(k,k,voice.get(k,""),False) for k in ("REPORT_READY","BLOCKED","UNCERTAIN"))+b("Zapisz WAV"))+'<p class="muted">Puste ścieżki wyłączają dźwięk. Historia ostatnich 50 operacji:</p><table>')
         for h in history: out.append(f'<tr><td>{esc(h["at"])}</td><td>{esc(h["event"])}</td><td>{esc(h["action"])}</td></tr>')
         out.append('</table></details></section></main></html>')

@@ -12,6 +12,9 @@ Jedna lekka lokalna aplikacja koordynująca pracę zwykłych rozmów ChatGPT bez
 4. Podstawowy panel: rejestr, statusy, kolejka, historia, pauza, ręczna obsługa i rozliczenie, ochrona współdzielonych zasobów. Zobacz [OPERATOR.md](OPERATOR.md) jako dokument istniejącego mechanizmu, nie bramkę odbioru. Ochrona fizycznego pulpitu: [DESKTOP-PROTOCOL.md](DESKTOP-PROTOCOL.md).
 5. Jedno normalne wydanie i kontrolowane uruchomienie z przypiętym SHA, backupem/rollbackiem i rzeczywistym obiegiem dwóch rozmów testowych CC. Zero fikcyjnych efektów. Zachowaj możliwość MANUAL_ONLY, jeśli automatyzacja jeszcze nie działa; taki zakres można wydać, ale nie jest ukończeniem autonomicznej V1.
 
+## Bieżące raportowanie i kolejka
+Zwykły panel obsługuje opcjonalne [raporty kooperacyjne GitHub](COOPERATIVE.md), z regułą READY + 15 s i pojedynczą rezerwacją na deklarację. To tryb MANUAL_ONLY; nie potwierdza automatycznego transportu.
+
 ## Pozostałe wymagania
 Po podstawowym działającym obiegu: samodzielna instalacja/aktualizacja, tworzenie i rejestracja rozmów (nazwy tylko jako etykiety), ciągłość i następstwo, telemetria kontekstu, monitoring, wspólny Tester i blokady zasobów, powiadomienia, priorytety, zakleszczenia, ograniczanie częstotliwości, zapętlenia, decyzje, statystyki, harmonogram i raport zbiorczy. Szczegóły w [pełnej wcześniejszej specyfikacji](https://github.com/SirRosa/AST-Command-Center/blob/8d9f9af2d7170f23659058052d8e62704fdcb886/README.md). CC-MAIN sam ustala kolejność i proporcjonalność, bez obowiązku powoływania zespołu i bez blokowania pierwszego działającego wydania dodatkami.
 

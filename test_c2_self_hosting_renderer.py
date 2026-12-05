@@ -70,6 +70,10 @@ class CanonicalResumeTests(unittest.TestCase):
                 with q.db() as c:
                     body=json.loads(c.execute("SELECT body FROM events WHERE id=?",(eid,)).fetchone()[0])
                 self.assertEqual(job["prompt"],q.render_prompt(body))
+                with q.db() as c:
+                    claim_at=c.execute("SELECT claim_at FROM cc_resume_intents WHERE promoted_event=?",(eid,)).fetchone()[0]
+                until=time.monotonic()+1
+                while time.monotonic()<=claim_at and time.monotonic()<until:time.sleep(.001)
                 self.assertFalse(q.authorize_resume(dict(job,prompt="tampered"),obs(),lifecycle_clear=True))
                 self.assertTrue(q.authorize_resume(job,obs(),lifecycle_clear=True),
                                 "CANONICAL_RESUME_PROMPT_REJECTED")

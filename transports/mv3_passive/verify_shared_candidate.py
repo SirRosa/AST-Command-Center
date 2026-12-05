@@ -48,7 +48,7 @@ def verify(path, commit):
         controller=root/"controller-delta"
         code="""import importlib, pathlib
 root=pathlib.Path.cwd()
-names=['command_center','turn_budget','agent_monitor','cc_requests','agent_control',
+names=['command_center','cooperative','turn_budget','agent_monitor','cc_requests','agent_control',
        'send_message','resume_agent','operator_panel','chat_lifecycle','generation_ingress','self_address',
        'generation_turns','cc_monitor_adapter','cc_mv3_bridge','cc_shared_transport','cc_receipt_source','context_telemetry',
        'telemetry_reporting','transports.cc_a2','transports.mv3_registered.bridge',
@@ -71,7 +71,7 @@ print('EXTRACTED_CONTROLLER_IMPORTS_PASS='+str(len(names)))
         # modules. Test files are disposable and never enter the archive.
         suites=("test_agent_control","test_generation_ingress",
                 "test_ingress_surface_integration","test_lifecycle_telemetry_integration",
-                "test_self_address","test_cc_receipt_source")
+                "test_self_address","test_cc_receipt_source","test_cooperative")
         for module in suites+("test_chat_lifecycle","test_agent_monitor","test_command_center","test_turn_cycle"):
             name=module+".py"
             (controller/name).write_bytes(pinned_source(name,commit))

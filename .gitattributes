@@ -1,0 +1,2 @@
+# Exact Git blob fixtures: never translate their bytes on Windows checkout.
+tests/fixtures/cc-operator-02/** -text

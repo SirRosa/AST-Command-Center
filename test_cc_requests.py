@@ -361,7 +361,17 @@ class PromotionTests(unittest.TestCase):
                             resume_observation=obs or self.obs(),resume_lifecycle_clear=clear)
 
     def authorize(self, job, obs=None, clear=True):
-        return self.q.authorize_resume(job,obs or self.obs(),lifecycle_clear=clear)
+        if obs is None:
+            import time
+            with self.q.db() as c:
+                row=c.execute("SELECT claim_at FROM cc_resume_intents WHERE promoted_event=?",(job["event_id"],)).fetchone()
+            # Windows monotonic() can remain at the same tick across a claim.
+            # Wait for a genuinely newer fixture observation, not a weaker guard.
+            if row is not None and row[0] is not None:
+                until=time.monotonic()+1
+                while time.monotonic()<=row[0] and time.monotonic()<until:time.sleep(.001)
+            obs=self.obs()
+        return self.q.authorize_resume(job,obs,lifecycle_clear=clear)
 
     def state(self,id):
         with self.q.db() as c:
